@@ -202,10 +202,9 @@ class Settings(BaseSettings):
     # Fernet 对称加密密钥(32-byte url-safe base64),用于加密用户自定义模型 api_key。
     # 缺失则自定义模型不可用(启动时不强制,运行时提示)。
     llm_encryption_key: str = ""
-    # 内置模型 api_key(从 .env 读取,不存 DB)。缺失则该内置模型灰显不可选。
-    llm_deepseek_api_key: str = ""
-    llm_glm_api_key: str = ""
-    llm_hy3_api_key: str = ""
+
+    # Ollama 服务地址(用于获取本地模型列表 + 本地模型调用)
+    ollama_base_url: str = "http://localhost:11434"
 
     # === Provider 维度的扩展(配置化生成模型) ===
     # 默认 provider 仍沿用 llm_provider,这里仅按用途覆盖;留空 = 跟随 llm_provider

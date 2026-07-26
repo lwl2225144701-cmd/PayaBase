@@ -24,12 +24,14 @@ from api.schemas.llm import (
     PreferenceGetResponse,
     PreferenceSetRequest,
 )
+from core.config import settings
 from core.application.llm.preference_service import (
     LlmPreferenceService,
     ModelNotFoundError,
     ModelUnavailableError,
 )
 from core.domain.llm.model_id import ModelIdError
+from core.infrastructure.ollama.client import OllamaModelProvider
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,10 @@ router = APIRouter()
 
 
 def _svc(db):
-    return LlmPreferenceService(db)
+    return LlmPreferenceService(
+        db,
+        model_provider=OllamaModelProvider(settings.ollama_base_url),
+    )
 
 
 def _to_response(m):

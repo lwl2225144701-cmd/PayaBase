@@ -32,35 +32,10 @@ class BuiltInModelSpec:
     is_new: bool = False
 
 
-# 单一可改点: 内置模型清单。新增/调整内置模型只改这里。
-BUILTIN_MODELS: list[BuiltInModelSpec] = [
-    BuiltInModelSpec(
-        spec_id="deepseek-v4-flash",
-        display_name="DeepSeek-V4-Flash",
-        provider=PROVIDER_OPENAI_COMPATIBLE,
-        base_url="https://api.deepseek.com/v1",
-        model="deepseek-v4-flash",
-        api_key_env="llm_deepseek_api_key",
-        is_new=False,
-    ),
-    BuiltInModelSpec(
-        spec_id="glm-5.2",
-        display_name="GLM-5.2",
-        provider=PROVIDER_OPENAI_COMPATIBLE,
-        base_url="https://open.bigmodel.cn/api/paas/v4",
-        model="glm-5.2",
-        api_key_env="llm_glm_api_key",
-    ),
-    BuiltInModelSpec(
-        spec_id="hy3",
-        display_name="Hy3",
-        provider=PROVIDER_OPENAI_COMPATIBLE,
-        base_url="https://api.hy3.example/v1",
-        model="hy3",
-        api_key_env="llm_hy3_api_key",
-        is_new=True,
-    ),
-]
+# 单一可改点: 内置模型清单。
+# 当前已清空: 模型列表统一由 Ollama(/api/tags) + 自定义模型提供，
+# 不再硬编码云端内置模型。保留函数签名兼容 model_id 解析链路。
+BUILTIN_MODELS: list[BuiltInModelSpec] = []
 
 _BY_SPEC_ID: dict[str, BuiltInModelSpec] = {m.spec_id: m for m in BUILTIN_MODELS}
 

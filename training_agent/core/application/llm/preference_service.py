@@ -28,6 +28,7 @@ from core.domain.llm.builtin_registry import (
 )
 from core.domain.llm.model_id import ModelIdError, parse_model_id
 from core.domain.llm.profile_resolver import resolve_custom_profile
+from core.domain.llm.repository import ModelProviderPort
 from core.infrastructure.db.custom_models_repo import UserCustomModelRepositoryImpl
 from core.infrastructure.db.preferences_repo import UserLlmPreferenceRepositoryImpl
 from core.infrastructure.security.fernet import (
@@ -68,10 +69,15 @@ class ModelInfo:
 
 
 class LlmPreferenceService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        model_provider: ModelProviderPort | None = None,
+    ) -> None:
         self.session = session
         self.custom_repo = UserCustomModelRepositoryImpl(session)
         self.pref_repo = UserLlmPreferenceRepositoryImpl(session)
+        self.model_provider = model_provider
 
     # ===================== 解析 chat profile =====================
 
@@ -106,13 +112,30 @@ class LlmPreferenceService:
         if mid.is_builtin():
             spec = get_builtin_spec(mid.spec_id)
             if spec is None:
-                raise ModelNotFoundError(f"未知内置模型: {mid.spec_id!r}")
+                # 内置模型注册表已清空，旧偏好记录降级为系统默认
+                from core.llm.factory import get_llm_profile
+
+                logger.info("[LLM] 旧内置模型 %r 已不存在，降级为系统默认", mid.spec_id)
+                return get_llm_profile("chat")
             profile = resolve_builtin_profile(spec)
             if not profile.api_key and profile.provider != PROVIDER_OLLAMA:
                 raise ModelUnavailableError(
                     f"内置模型 {spec.display_name} 未配置 api_key(请在 .env 设置 {spec.api_key_env.upper()})"
                 )
             return profile
+
+        if mid.is_ollama():
+            # Ollama 本地模型: 直接构建 profile，无需 api_key
+            from core.config import settings
+
+            return LLMProfile(
+                purpose="chat",
+                provider=PROVIDER_OLLAMA,
+                api_key="",
+                base_url=settings.ollama_base_url,
+                model=mid.spec_id,
+                timeout=float(settings.llm_chat_timeout or settings.llm_default_timeout),
+            )
 
         # custom
         row = await self.custom_repo.get_by_id(mid.uuid, UUID(str(user_id)))
@@ -146,6 +169,31 @@ class LlmPreferenceService:
         custom_rows = await self.custom_repo.list_by_user(uid)
 
         infos: list[ModelInfo] = []
+
+        # 1. Ollama 本地模型(通过端口获取，不直接依赖 IO)
+        if self.model_provider is not None:
+            ollama_models = self.model_provider.list_available_models()
+            for m in ollama_models:
+                name = m.get("name", "")
+                if not name:
+                    continue
+                model_id = f"ollama:{name}"
+                infos.append(
+                    ModelInfo(
+                        id=model_id,
+                        kind="builtin",
+                        label=name,
+                        provider="ollama",
+                        base_url="",
+                        model_name=name,
+                        is_builtin=True,
+                        is_custom=False,
+                        is_available=True,
+                        is_preferred=(preferred == model_id),
+                    )
+                )
+
+        # 2. 硬编码内置模型(当前已清空，保留逻辑兼容)
         for spec in BUILTIN_MODELS:
             profile = resolve_builtin_profile(spec)
             available = bool(profile.api_key) or profile.provider == PROVIDER_OLLAMA
@@ -293,6 +341,9 @@ class LlmPreferenceService:
         if mid.is_builtin():
             if get_builtin_spec(mid.spec_id) is None:
                 raise ModelNotFoundError(f"未知内置模型: {mid.spec_id!r}")
+        elif mid.is_ollama():
+            # Ollama 本地模型: 不做额外校验(模型可用性由 Ollama 服务自身保证)
+            pass
         else:
             row = await self.custom_repo.get_by_id(mid.uuid, UUID(str(user_id)))
             if row is None:
