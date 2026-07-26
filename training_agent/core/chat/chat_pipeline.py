@@ -257,6 +257,40 @@ async def handle_chat(
             # 同步本地变量,避免后面再回读
             chunks_data = state.chunks_data
 
+            # === Agentic RAG 迭代自检索（灰度开关，默认关闭）===
+            # 开启后仅对 agentic_rag_routes 中的 route 生效：在首轮检索基础上
+            # 让模型自评相关性，不足则改写查询/补检，直到足够或达最大轮次。
+            # 默认关闭 → 完全不影响现有单步检索链路。
+            if getattr(settings, "agentic_rag_enabled", False) and route_decision.route in getattr(
+                settings, "agentic_rag_routes", ["rag_qa"]
+            ):
+                from core.application.agent.agentic_retrieval import run_agentic_retrieval
+
+                _new_chunks, _new_cits, _eval_log = await run_agentic_retrieval(
+                    db=db,
+                    query=message,
+                    active_kb_id=state.active_kb_id,
+                    route=route_decision.route,
+                    initial_result=rag_result,
+                    timings=timings,
+                    max_rounds=getattr(settings, "agentic_rag_max_rounds", 3),
+                    eval_timeout=getattr(settings, "agentic_rag_eval_timeout", 20.0),
+                    rewrite_timeout=getattr(settings, "agentic_rag_rewrite_timeout", 20.0),
+                    budget_remaining=getattr(agent_run_state, "budget_remaining", 5)
+                    if agent_run_state
+                    else 5,
+                )
+                state.chunks_data = _new_chunks
+                state.citations = _new_cits
+                timings["agentic_rag_eval_log"] = _eval_log
+                chunks_data = state.chunks_data
+                logger.info(
+                    "[agentic-rag] 增强后 chunks=%d sufficient=%s rounds=%s",
+                    len(chunks_data),
+                    timings.get("agentic_rag_sufficient"),
+                    timings.get("agentic_rag_rounds"),
+                )
+
             if state.active_kb_id:
                 logger.info(f"[Timing] kb_id={str(state.active_kb_id)[:8]}..., chunks={len(state.chunks_data)}")
 

@@ -151,6 +151,16 @@ class Settings(BaseSettings):
     hyde_alpha: float = 0.5  # query 向量与 hyde 向量的混合权重 (1=纯query, 0=纯hyde)
     hyde_timeout: float = 30.0
 
+    # Agentic RAG（迭代自检索）：模型检索后自评相关性，不足则改写查询/补检，
+    # 直到上下文足够或达最大轮次（实现「搜不到继续搜」）。
+    # 灰度开关：默认关闭，开启后仅对 agentic_rag_routes 中的 route 生效，
+    # 不影响现有单步检索链路（保守预算：≤3 轮、单问 LLM 调用可控）。
+    agentic_rag_enabled: bool = False
+    agentic_rag_max_rounds: int = 3
+    agentic_rag_eval_timeout: float = 20.0
+    agentic_rag_rewrite_timeout: float = 20.0
+    agentic_rag_routes: list[str] = ["rag_qa"]
+
     # Phase 4: 父子块上下文 + 相邻 Chunk 扩展
     context_expansion_enabled: bool = True
     context_parent_enabled: bool = True

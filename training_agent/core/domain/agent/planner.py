@@ -22,6 +22,11 @@ class PlanStep:
     step_goal: str
 
 
+# agentic RAG 专用步骤类型：执行器内部会迭代「检索 → 自评 → 改写 → 再检索」，
+# 直到上下文足够或达到最大轮次。区别于单步 knowledge_retrieval（只检一次）。
+STEP_AGENTIC_RETRIEVAL = "agentic_retrieval"
+
+
 # 每种 route 的默认多步模板（步骤类型, 步骤目标）
 _STEP_TEMPLATES: dict[str, list[tuple[str, str]]] = {
     "rag_qa": [
@@ -59,8 +64,24 @@ def build_initial_steps(
     has_attachments: bool,  # noqa: ARG001 - 预留：未来可按附件调整步骤
     has_active_kb: bool,  # noqa: ARG001 - 预留：未来可按 KB 调整步骤
     max_steps: int = 5,
+    agentic: bool = False,
 ) -> list[PlanStep]:
-    """生成多步计划，步骤数受 max_steps 预算约束。"""
+    """生成多步计划，步骤数受 max_steps 预算约束。
+
+    ``agentic=True`` 时，``rag_qa`` 路线首步改为 ``agentic_retrieval``
+    （执行器内部迭代检索+自评+改写，直到上下文足够或达最大轮次），
+    实现 agentic RAG 的「搜不到继续搜」。其余路线保持原模板。
+    """
+    if agentic and route == "rag_qa":
+        steps = [
+            PlanStep(
+                step_id="step-1",
+                step_type=STEP_AGENTIC_RETRIEVAL,
+                step_goal="迭代自检索直到上下文足够",
+            ),
+            PlanStep(step_id="step-2", step_type="answer", step_goal="基于检索结果生成回答"),
+        ]
+        return steps[:max_steps]
     template = _STEP_TEMPLATES.get(route, [("execute", f"execute_{route}")])
     steps: list[PlanStep] = []
     for i, (step_type, goal) in enumerate(template, start=1):
