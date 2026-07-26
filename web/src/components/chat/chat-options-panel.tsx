@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Check, Globe, Plus, Settings as SettingsIcon, Zap } from "lucide-react";
 import * as Tabs from "@radix-ui/react-tabs";
 
-import { BUILTIN_MODELS, type LlmModelInfo, type ModelId } from "@/lib/llm-models";
+import { type LlmModelInfo, type ModelId } from "@/lib/llm-models";
 
 interface ChatOptionsPanelProps {
   webSearch: boolean;
@@ -14,7 +14,7 @@ interface ChatOptionsPanelProps {
   onThinkingModeChange: (v: "fast" | "deep") => void;
   modelId: ModelId | null;
   onModelIdChange: (id: ModelId) => void;
-  customModels: LlmModelInfo[];
+  models: LlmModelInfo[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   disabled?: boolean;
@@ -31,7 +31,7 @@ export function ChatOptionsPanel({
   onThinkingModeChange,
   modelId,
   onModelIdChange,
-  customModels,
+  models,
   open,
   onOpenChange,
   disabled,
@@ -56,7 +56,7 @@ export function ChatOptionsPanel({
     };
   }, [open, onOpenChange]);
 
-  const allModels = [...BUILTIN_MODELS, ...customModels];
+  const allModels = models;
 
   return (
     <>

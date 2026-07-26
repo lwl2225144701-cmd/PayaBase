@@ -8,8 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import {
-  BUILTIN_MODELS,
-  DEFAULT_MODEL_ID,
   type LlmModelInfo,
   type ModelId,
 } from "@/lib/llm-models";
@@ -23,18 +21,21 @@ import {
  */
 export default function SettingsModelsPage() {
   const [customModels, setCustomModels] = useState<LlmModelInfo[]>([]);
-  const [preferred, setPreferred] = useState<ModelId>(DEFAULT_MODEL_ID);
+  const [builtinModels, setBuiltinModels] = useState<LlmModelInfo[]>([]);
+  const [preferred, setPreferred] = useState<ModelId>("");
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
 
   useEffect(() => {
     (async () => {
       try {
-        const [custom, pref] = await Promise.all([
+        const [custom, all, pref] = await Promise.all([
           api.getCustomModels() as Promise<LlmModelInfo[]>,
+          api.getAvailableModels() as Promise<LlmModelInfo[]>,
           api.getPreferredModel(),
         ]);
         setCustomModels(custom);
+        setBuiltinModels(all.filter((m) => m.isBuiltIn));
         if (pref) setPreferred(pref as ModelId);
       } catch (e) {
         console.error("加载模型设置失败", e);
@@ -63,7 +64,7 @@ export default function SettingsModelsPage() {
     }
   };
 
-  const allModels = [...BUILTIN_MODELS, ...customModels];
+  const allModels = [...builtinModels, ...customModels];
 
   return (
     <DashboardLayout>
@@ -152,7 +153,7 @@ export default function SettingsModelsPage() {
             </CardHeader>
             <CardContent>
               <div className="space-y-2">
-                {BUILTIN_MODELS.map((m) => (
+                {builtinModels.map((m) => (
                   <div
                     key={m.id}
                     className="rounded-md border border-border/60 px-3 py-2 text-sm"

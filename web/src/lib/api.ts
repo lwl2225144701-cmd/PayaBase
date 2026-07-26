@@ -677,7 +677,7 @@ class ApiClient {
     return (res.data || []).map((m) => this.mapBackendModel(m));
   }
 
-  /** 仅自定义模型列表(组件通常用 BUILTIN_MODELS 本地 + 此处的自定义)。 */
+  /** 仅自定义模型列表（从全部模型中过滤 isBuiltIn=false 的）。 */
   async getCustomModels(): Promise<LlmModelInfo[]> {
     const all = await this.getAvailableModels();
     return all.filter((m) => !m.isBuiltIn);

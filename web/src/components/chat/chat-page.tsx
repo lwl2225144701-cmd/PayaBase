@@ -12,7 +12,6 @@ import { ModelSelector } from "./model-selector";
 import { ChatOptionsPanel } from "./chat-options-panel";
 import { KnowledgeSourcesPanel } from "./knowledge-sources-panel";
 import {
-  DEFAULT_MODEL_ID,
   type LlmModelInfo,
   type ModelId,
 } from "@/lib/llm-models";
@@ -90,10 +89,10 @@ export default function ChatPage({
   const [runDetails, setRunDetails] = useState<Record<string, AgentRunDetail>>({});
   const [runSteps, setRunSteps] = useState<Record<string, AgentStepDetail[]>>({});
   const [webSearchMode, setWebSearchMode] = useState<"off" | "on">("off");
-  // 占位:模型与思考模式,真实接入后:selectedModelId 走偏好持久化 + 请求级 model_id
-  const [selectedModelId, setSelectedModelId] = useState<ModelId>(DEFAULT_MODEL_ID);
+  // 模型列表: 从后端 API 获取，不再硬编码
+  const [selectedModelId, setSelectedModelId] = useState<ModelId>("");
   const [thinkingMode, setThinkingMode] = useState<"fast" | "deep">("fast");
-  const [customModels, setCustomModels] = useState<LlmModelInfo[]>([]);
+  const [availableModels, setAvailableModels] = useState<LlmModelInfo[]>([]);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   // 占位:弹窗 state 提升到 chat-page,让 KnowledgeSourcesPanel 也能触发
@@ -101,6 +100,11 @@ export default function ChatPage({
   const [showDriveModal, setShowDriveModal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Load available models from backend API
+  useEffect(() => {
+    api.getAvailableModels().then(setAvailableModels).catch(() => {});
+  }, []);
 
   // Load history
   const [currentKBId, setCurrentKBId] = useState<string>("");
@@ -152,20 +156,11 @@ export default function ChatPage({
     }
   }, [messages]);
 
-  // 占位:加载首选模型 + 自定义模型
+  // 加载首选模型
   useEffect(() => {
-    (async () => {
-      try {
-        const [custom, pref] = await Promise.all([
-          api.getCustomModels() as Promise<LlmModelInfo[]>,
-          api.getPreferredModel(),
-        ]);
-        setCustomModels(custom);
-        if (pref) setSelectedModelId(pref as ModelId);
-      } catch (e) {
-        console.error("加载模型设置失败:", e);
-      }
-    })();
+    api.getPreferredModel()
+      .then((pref) => { if (pref) setSelectedModelId(pref as ModelId); })
+      .catch(() => {});
   }, []);
 
   const loadRunDetails = async (runId: string) => {
@@ -795,7 +790,7 @@ msg.content || (msg.artifacts && msg.artifacts.length > 0) ? (
               <div className="relative flex items-center gap-2 text-xs text-muted-foreground">
                 <ModelSelector
                   value={selectedModelId}
-                  customModels={customModels}
+                  models={availableModels}
                   onChange={setSelectedModelId}
                   disabled={loading}
                 />
@@ -806,7 +801,7 @@ msg.content || (msg.artifacts && msg.artifacts.length > 0) ? (
                   onThinkingModeChange={setThinkingMode}
                   modelId={selectedModelId}
                   onModelIdChange={setSelectedModelId}
-                  customModels={customModels}
+                  models={availableModels}
                   open={optionsOpen}
                   onOpenChange={(o) => {
                     setOptionsOpen(o);
