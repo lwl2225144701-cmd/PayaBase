@@ -632,6 +632,50 @@ class ApiClient {
     const res = await this.request<{ code: number; data: any[] }>(`/api/stats/search/trend?days=${days}`);
     return res.data;
   }
+
+  // ============ LLM Models (占位) ============
+  // 真实后端接入待 Phase 1 后端实现,替换为调 /api/llm/*。
+
+  async getAvailableModels(): Promise<{ builtin: any[]; custom: any[]; preferred: string | null }> {
+    // 占位:返回 BUILTIN_MODELS + 空自定义列表
+    const { BUILTIN_MODELS } = await import("./llm-models");
+    return {
+      builtin: BUILTIN_MODELS,
+      custom: [],
+      preferred: null,
+    };
+  }
+
+  async getCustomModels(): Promise<any[]> {
+    // 占位:本地内存(刷新即丢),后续接 /api/llm/custom-models
+    return [];
+  }
+
+  async addCustomModel(model: any): Promise<any> {
+    // 占位:不做实际持久化,后续接 POST /api/llm/custom-models
+    return { ...model, id: `custom:${Date.now()}` };
+  }
+
+  async deleteCustomModel(id: string): Promise<void> {
+    // 占位:后续接 DELETE /api/llm/custom-models/{id}
+  }
+
+  async getPreferredModel(): Promise<string | null> {
+    // 占位:localStorage 暂存,后续接 GET /api/llm/preferences
+    if (typeof window === "undefined") return null;
+    return localStorage.getItem("preferred_model_id");
+  }
+
+  async setPreferredModel(id: string): Promise<void> {
+    // 占位:localStorage 暂存,后续接 PUT /api/llm/preferences
+    if (typeof window === "undefined") return;
+    localStorage.setItem("preferred_model_id", id);
+  }
+
+  async testModelConnection(id: string): Promise<{ ok: boolean; message: string }> {
+    // 占位:永远返回 ok=true,后续接 POST /api/llm/custom-models/{id}/test
+    return { ok: true, message: "占位:未做实际联通性测试" };
+  }
 }
 
 export const api = new ApiClient();

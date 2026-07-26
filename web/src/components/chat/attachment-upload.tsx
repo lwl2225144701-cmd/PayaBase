@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, type RefObject } from "react";
 import { Paperclip, X, FileText, Cloud, Building2 } from "lucide-react";
 import FeishuAuthModal from "./feishu-auth-modal";
 import DriveLinkModal from "./drive-link-modal";
@@ -67,6 +67,8 @@ interface AttachmentUploadProps {
   onChange: (attachments: AttachmentState[]) => void;
   kbId?: string;
   disabled?: boolean;
+  /** 外部传入的 file input ref,用于从其他组件触发文件选择(占位:知识来源面板) */
+  fileInputRef?: RefObject<HTMLInputElement>;
 }
 
 export default function AttachmentUpload({
@@ -74,8 +76,10 @@ export default function AttachmentUpload({
   onChange,
   kbId,
   disabled,
+  fileInputRef,
 }: AttachmentUploadProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const internalFileInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRefResolved = fileInputRef ?? internalFileInputRef;
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [showFeishuModal, setShowFeishuModal] = useState(false);
   const [showDriveModal, setShowDriveModal] = useState(false);
@@ -124,8 +128,8 @@ export default function AttachmentUpload({
     if (files) {
       addFiles(Array.from(files));
     }
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
+    if (fileInputRefResolved.current) {
+      fileInputRefResolved.current.value = "";
     }
   };
 
@@ -163,7 +167,7 @@ export default function AttachmentUpload({
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => fileInputRef.current?.click()}
+          onClick={() => fileInputRefResolved.current?.click()}
           disabled={disabled}
           className="inline-flex h-8 items-center gap-1.5 rounded-full border border-dashed border-muted-foreground/30 bg-background/70 px-3 text-xs text-muted-foreground shadow-sm hover:border-muted-foreground/60 hover:text-foreground transition-colors disabled:opacity-50"
           title="上传附件 (支持粘贴 Ctrl+V)"
@@ -204,7 +208,7 @@ export default function AttachmentUpload({
           <span>Drive文档</span>
         </button>
         <input
-          ref={fileInputRef}
+          ref={fileInputRefResolved}
           type="file"
           className="hidden"
           multiple
@@ -284,7 +288,7 @@ export default function AttachmentUpload({
         {/* Add more button */}
         <button
           type="button"
-          onClick={() => fileInputRef.current?.click()}
+          onClick={() => fileInputRefResolved.current?.click()}
           disabled={disabled}
           className="flex items-center justify-center w-10 h-10 rounded-lg border border-dashed border-muted-foreground/30 text-muted-foreground hover:border-muted-foreground/60 hover:text-foreground transition-colors disabled:opacity-50"
           title="添加更多文件"
@@ -295,7 +299,7 @@ export default function AttachmentUpload({
 
       <div className="flex items-center gap-2">
         <input
-          ref={fileInputRef}
+          ref={fileInputRefResolved}
           type="file"
           className="hidden"
           multiple

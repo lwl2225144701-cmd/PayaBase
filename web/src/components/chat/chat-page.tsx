@@ -6,6 +6,16 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { MarkdownRenderer } from "@/components/ui/markdown";
 import { api } from "@/lib/api";
 import AttachmentUpload, { AttachmentState } from "./attachment-upload";
+import FeishuAuthModal from "./feishu-auth-modal";
+import DriveLinkModal from "./drive-link-modal";
+import { ModelSelector } from "./model-selector";
+import { ChatOptionsPanel } from "./chat-options-panel";
+import { KnowledgeSourcesPanel } from "./knowledge-sources-panel";
+import {
+  DEFAULT_MODEL_ID,
+  type LlmModelInfo,
+  type ModelId,
+} from "@/lib/llm-models";
 import { ArtifactProgressCard } from "./artifact-progress-card";
 import { Copy, Send, Share2, Star } from "lucide-react";
 
@@ -79,6 +89,16 @@ export default function ChatPage({
   const [runDetails, setRunDetails] = useState<Record<string, AgentRunDetail>>({});
   const [runSteps, setRunSteps] = useState<Record<string, AgentStepDetail[]>>({});
   const [webSearchMode, setWebSearchMode] = useState<"off" | "on">("off");
+  // 占位:模型与思考模式,真实接入后:selectedModelId 走偏好持久化 + 请求级 model_id
+  const [selectedModelId, setSelectedModelId] = useState<ModelId>(DEFAULT_MODEL_ID);
+  const [thinkingMode, setThinkingMode] = useState<"fast" | "deep">("fast");
+  const [customModels, setCustomModels] = useState<LlmModelInfo[]>([]);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  // 占位:弹窗 state 提升到 chat-page,让 KnowledgeSourcesPanel 也能触发
+  const [showFeishuModal, setShowFeishuModal] = useState(false);
+  const [showDriveModal, setShowDriveModal] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // Load history
@@ -130,6 +150,22 @@ export default function ChatPage({
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages]);
+
+  // 占位:加载首选模型 + 自定义模型
+  useEffect(() => {
+    (async () => {
+      try {
+        const [custom, pref] = await Promise.all([
+          api.getCustomModels() as Promise<LlmModelInfo[]>,
+          api.getPreferredModel(),
+        ]);
+        setCustomModels(custom);
+        if (pref) setSelectedModelId(pref as ModelId);
+      } catch (e) {
+        console.error("加载模型设置失败:", e);
+      }
+    })();
+  }, []);
 
   const loadRunDetails = async (runId: string) => {
     if (runDetails[runId] && runSteps[runId]) return;
@@ -702,26 +738,70 @@ export default function ChatPage({
           </div>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-            <AttachmentUpload attachments={attachments} onChange={setAttachments} kbId={currentKBId} disabled={loading} />
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <button
-                type="button"
-                onClick={() => setWebSearchMode(webSearchMode === "on" ? "off" : "on")}
+            <AttachmentUpload
+              attachments={attachments}
+              onChange={setAttachments}
+              kbId={currentKBId}
+              disabled={loading}
+              fileInputRef={fileInputRef}
+            />
+            <div className="relative flex items-center gap-2 text-xs text-muted-foreground">
+              {/* 模型选择器 */}
+              <ModelSelector
+                value={selectedModelId}
+                customModels={customModels}
+                onChange={setSelectedModelId}
                 disabled={loading}
-                className={`rounded-md border px-2 py-1 shadow-sm transition-colors ${
-                  webSearchMode === "on"
-                    ? "border-primary/50 bg-primary/10 text-primary"
-                    : "bg-background/70 text-muted-foreground"
-                }`}
-                title={webSearchMode === "on" ? "联网搜索已开启" : "点击开启联网搜索"}
-              >
-                联网搜索
-              </button>
+              />
+              {/* 选项浮层:联网搜索 switch + 思考模式 tabs + 内置模型 */}
+              <ChatOptionsPanel
+                webSearch={webSearchMode === "on"}
+                onWebSearchChange={(v) => {
+                  setWebSearchMode(v ? "on" : "off");
+                  // 保持与旧实现的 stream 行为兼容:同时设 webSearchMode
+                }}
+                thinkingMode={thinkingMode}
+                onThinkingModeChange={setThinkingMode}
+                modelId={selectedModelId}
+                onModelIdChange={setSelectedModelId}
+                customModels={customModels}
+                open={optionsOpen}
+                onOpenChange={(o) => {
+                  setOptionsOpen(o);
+                  if (o) setSourcesOpen(false);
+                }}
+                disabled={loading}
+              />
+              {/* 知识来源浮层 */}
+              <KnowledgeSourcesPanel
+                open={sourcesOpen}
+                onOpenChange={(o) => {
+                  setSourcesOpen(o);
+                  if (o) setOptionsOpen(false);
+                }}
+                onPickLocalFile={() => fileInputRef.current?.click()}
+                onOpenFeishu={() => setShowFeishuModal(true)}
+                onOpenDrive={() => setShowDriveModal(true)}
+                hasKnowledgeBase={Boolean(currentKBId)}
+                disabled={loading}
+              />
             </div>
           </div>
           </form>
         </div>
       </div>
+
+      {/* 弹窗:由 KnowledgeSourcesPanel 触发,保持在 page 根层级 */}
+      <FeishuAuthModal
+        open={showFeishuModal}
+        kbId={currentKBId}
+        onClose={() => setShowFeishuModal(false)}
+      />
+      <DriveLinkModal
+        open={showDriveModal}
+        kbId={currentKBId}
+        onClose={() => setShowDriveModal(false)}
+      />
     </div>
   );
 }
