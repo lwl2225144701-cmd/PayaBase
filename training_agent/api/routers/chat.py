@@ -83,6 +83,8 @@ async def chat_json(
         files=[],
         db=db,
         current_user=current_user,
+        model_id=data.model_id,
+        thinking_mode=data.thinking_mode,
     )
 
 
@@ -94,6 +96,8 @@ async def chat_with_attachment(
     message: str = Form(...),
     knowledge_base_id: Optional[str] = Form(None),
     web_search: Optional[str] = Form(None),
+    model_id: Optional[str] = Form(None),
+    thinking_mode: Optional[str] = Form(None),
     files: list[UploadFile] = File(default=[]),
 ):
     """Chat endpoint with file attachments (multipart/form-data)."""
@@ -106,6 +110,8 @@ async def chat_with_attachment(
             files=files,
             db=db,
             current_user=current_user,
+            model_id=model_id,
+            thinking_mode=thinking_mode,
         )
     except NotFoundException as e:
         return JSONResponse(status_code=404, content={"code": 404, "data": None, "msg": e.message})

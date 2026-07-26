@@ -4,6 +4,7 @@ import {
   mockDocumentChunks,
 } from "./document-chunk-mock";
 import type { ChunkListResponse, DocumentDetail } from "@/types";
+import type { LlmModelInfo } from "./llm-models";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const MOCK_MODE = process.env.NEXT_PUBLIC_MOCK_MODE === "true";
@@ -443,7 +444,14 @@ class ApiClient {
   }
 
   // Streaming Chat (SSE)
-  async *chatStream(conversationId: string, query: string, knowledgeBaseId?: string, webSearch?: boolean) {
+  async *chatStream(
+    conversationId: string,
+    query: string,
+    knowledgeBaseId?: string,
+    webSearch?: boolean,
+    modelId?: string | null,
+    thinkingMode?: "fast" | "deep" | null,
+  ) {
     const token = this.getToken();
     const body: any = { message: query };
     if (knowledgeBaseId) {
@@ -451,6 +459,12 @@ class ApiClient {
     }
     if (webSearch !== undefined) {
       body.web_search = webSearch;
+    }
+    if (modelId) {
+      body.model_id = modelId;
+    }
+    if (thinkingMode) {
+      body.thinking_mode = thinkingMode;
     }
     const response = await fetch(
       `${API_BASE}/api/conversations/${conversationId}/chat`,
@@ -498,7 +512,9 @@ class ApiClient {
     message: string,
     files: File[],
     knowledgeBaseId?: string,
-    webSearch?: boolean
+    webSearch?: boolean,
+    modelId?: string | null,
+    thinkingMode?: "fast" | "deep" | null,
   ) {
     const token = this.getToken();
     const formData = new FormData();
@@ -508,6 +524,12 @@ class ApiClient {
     }
     if (webSearch !== undefined) {
       formData.append("web_search", webSearch ? "true" : "false");
+    }
+    if (modelId) {
+      formData.append("model_id", modelId);
+    }
+    if (thinkingMode) {
+      formData.append("thinking_mode", thinkingMode);
     }
     for (const file of files) {
       formData.append("files", file);
@@ -633,48 +655,88 @@ class ApiClient {
     return res.data;
   }
 
-  // ============ LLM Models (占位) ============
-  // 真实后端接入待 Phase 1 后端实现,替换为调 /api/llm/*。
+  // ============ LLM Models (真实后端 /api/llm/*) ============
 
-  async getAvailableModels(): Promise<{ builtin: any[]; custom: any[]; preferred: string | null }> {
-    // 占位:返回 BUILTIN_MODELS + 空自定义列表
-    const { BUILTIN_MODELS } = await import("./llm-models");
+  /** 后端 ModelInfoResponse -> 前端 LlmModelInfo */
+  private mapBackendModel(m: any): LlmModelInfo {
     return {
-      builtin: BUILTIN_MODELS,
-      custom: [],
-      preferred: null,
+      id: m.id,
+      displayName: m.label,
+      provider: m.provider,
+      baseUrl: m.base_url,
+      modelName: m.model_name,
+      isNew: m.is_new,
+      isBuiltIn: m.is_builtin,
+      isConfigured: m.is_available,
     };
   }
 
-  async getCustomModels(): Promise<any[]> {
-    // 占位:本地内存(刷新即丢),后续接 /api/llm/custom-models
-    return [];
+  /** 列出当前用户可见的全部模型(内置 + 自定义),含可用性/首选标记。 */
+  async getAvailableModels(): Promise<LlmModelInfo[]> {
+    const res = await this.request<{ code: number; data: any[] }>(`/api/llm/models`);
+    return (res.data || []).map((m) => this.mapBackendModel(m));
   }
 
-  async addCustomModel(model: any): Promise<any> {
-    // 占位:不做实际持久化,后续接 POST /api/llm/custom-models
-    return { ...model, id: `custom:${Date.now()}` };
+  /** 仅自定义模型列表(组件通常用 BUILTIN_MODELS 本地 + 此处的自定义)。 */
+  async getCustomModels(): Promise<LlmModelInfo[]> {
+    const all = await this.getAvailableModels();
+    return all.filter((m) => !m.isBuiltIn);
+  }
+
+  async addCustomModel(model: {
+    displayName: string;
+    provider: string;
+    baseUrl?: string;
+    modelName?: string;
+    apiKey?: string;
+    timeoutSec?: number;
+  }): Promise<LlmModelInfo> {
+    const res = await this.request<{ code: number; data: any }>(`/api/llm/custom-models`, {
+      method: "POST",
+      body: JSON.stringify({
+        label: model.displayName,
+        provider: model.provider,
+        base_url: model.baseUrl,
+        api_key: model.apiKey,
+        model_name: model.modelName,
+        timeout_sec: model.timeoutSec,
+      }),
+    });
+    return this.mapBackendModel(res.data);
   }
 
   async deleteCustomModel(id: string): Promise<void> {
-    // 占位:后续接 DELETE /api/llm/custom-models/{id}
+    // id 形如 "custom:<uuid>",后端路径只需要 uuid 部分
+    const uuid = id.startsWith("custom:") ? id.slice("custom:".length) : id;
+    await this.request<{ code: number; data: any }>(`/api/llm/custom-models/${uuid}`, {
+      method: "DELETE",
+    });
   }
 
   async getPreferredModel(): Promise<string | null> {
-    // 占位:localStorage 暂存,后续接 GET /api/llm/preferences
-    if (typeof window === "undefined") return null;
-    return localStorage.getItem("preferred_model_id");
+    const res = await this.request<{ code: number; data: { preferred_model_id: string | null } }>(
+      `/api/llm/preferences`,
+    );
+    const id = res.data?.preferred_model_id;
+    return id ? id : null;
   }
 
   async setPreferredModel(id: string): Promise<void> {
-    // 占位:localStorage 暂存,后续接 PUT /api/llm/preferences
-    if (typeof window === "undefined") return;
-    localStorage.setItem("preferred_model_id", id);
+    await this.request<{ code: number; data: any }>(`/api/llm/preferences`, {
+      method: "PUT",
+      body: JSON.stringify({ preferred_model_id: id }),
+    });
   }
 
   async testModelConnection(id: string): Promise<{ ok: boolean; message: string }> {
-    // 占位:永远返回 ok=true,后续接 POST /api/llm/custom-models/{id}/test
-    return { ok: true, message: "占位:未做实际联通性测试" };
+    const uuid = id.startsWith("custom:") ? id.slice("custom:".length) : id;
+    const res = await this.request<{
+      code: number;
+      data: { ok: boolean; message: string };
+    }>(`/api/llm/custom-models/${uuid}/test`, {
+      method: "POST",
+    });
+    return res.data;
   }
 }
 

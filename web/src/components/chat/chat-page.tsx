@@ -439,8 +439,23 @@ export default function ChatPage({
 
       const stream =
         filesToSend.length > 0
-          ? api.chatStreamWithFiles(convId, userMessage, filesToSend, currentKBId, webSearchMode === "on")
-          : api.chatStream(convId, userMessage, currentKBId, webSearchMode === "on");
+          ? api.chatStreamWithFiles(
+              convId,
+              userMessage,
+              filesToSend,
+              currentKBId,
+              webSearchMode === "on",
+              selectedModelId,
+              thinkingMode,
+            )
+          : api.chatStream(
+              convId,
+              userMessage,
+              currentKBId,
+              webSearchMode === "on",
+              selectedModelId,
+              thinkingMode,
+            );
 
       for await (const chunk of stream) {
         // Detect artifact events (new unified protocol)

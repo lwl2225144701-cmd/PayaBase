@@ -258,7 +258,7 @@ export default function SettingsModelsPage() {
 
 interface AddCustomModelDialogProps {
   onClose: () => void;
-  onAdd: (model: Omit<LlmModelInfo, "id" | "isBuiltIn">) => Promise<void>;
+  onAdd: (model: Omit<LlmModelInfo, "id" | "isBuiltIn"> & { apiKey?: string }) => Promise<void>;
 }
 
 function AddCustomModelDialog({ onClose, onAdd }: AddCustomModelDialogProps) {
@@ -281,8 +281,9 @@ function AddCustomModelDialog({ onClose, onAdd }: AddCustomModelDialogProps) {
         provider,
         baseUrl: baseUrl.trim(),
         modelName: modelName.trim(),
+        apiKey: provider === "ollama" ? "" : apiKey.trim(),
         isConfigured: true,
-      } as Omit<LlmModelInfo, "id" | "isBuiltIn">);
+      } as Omit<LlmModelInfo, "id" | "isBuiltIn"> & { apiKey?: string });
     } finally {
       setSubmitting(false);
     }

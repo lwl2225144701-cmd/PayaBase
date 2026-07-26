@@ -37,6 +37,7 @@ class RoutingRequest:
     query: str
     has_attachments: bool
     has_active_kb: bool
+    thinking_mode: str | None = None  # "fast" | "deep" | None
 
 
 @dataclass
@@ -103,6 +104,7 @@ async def initialize_chat_routing(
     task_profile = select_task_profile(
         route=route_decision.route,
         query=request.query,
+        thinking_mode=request.thinking_mode,
     )
     agent_step_state.tool_trace.append(
         {

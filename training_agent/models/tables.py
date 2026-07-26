@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Index, func
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Index, func, Boolean, Float, LargeBinary
 from sqlalchemy.dialects.postgresql import UUID
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -408,3 +408,51 @@ class AgentStep(Base):
     tool_trace: Mapped[list[dict]] = mapped_column(JSON, default=[])
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class UserCustomModel(Base):
+    """用户自定义模型(per-user,完全私有)。
+
+    api_key 以 Fernet 对称加密存于 api_key_encrypted(BYTEA),不存明文、不返前端。
+    Ollama 等免密钥 provider 的 api_key_encrypted 为 NULL。
+    """
+
+    __tablename__ = "user_custom_models"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    label: Mapped[str] = mapped_column(String(100), nullable=False)  # 显示名,如 "我的 GPT-4o"
+    provider: Mapped[str] = mapped_column(String(30), nullable=False)  # openai | openai_compatible | ollama
+    base_url: Mapped[str] = mapped_column(Text, nullable=False)
+    api_key_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)  # Fernet 密文
+    model_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    timeout_sec: Mapped[float] = mapped_column(Float, default=60.0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "label", name="uq_user_custom_model_label"),
+        Index("ix_user_custom_models_user", "user_id"),
+    )
+
+
+class UserLlmPreference(Base):
+    """用户 LLM 偏好(每用户一行):当前首选模型。
+
+    preferred_model_id 形如 "builtin:deepseek-v4-flash" 或 "custom:<uuid>"。
+    """
+
+    __tablename__ = "user_llm_preferences"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    preferred_model_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )

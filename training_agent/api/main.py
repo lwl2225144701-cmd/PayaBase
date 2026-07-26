@@ -48,7 +48,7 @@ async def health_check():
     return Response(data={"status": "ok"})
 
 
-from api.routers import auth, kb, docs, chat, stats, ppt, pdf, departments, sources, platform, agent, retrieval_test
+from api.routers import auth, kb, docs, chat, stats, ppt, pdf, departments, sources, platform, agent, retrieval_test, llm
 
 app.include_router(auth.router, prefix="/api", tags=["auth"])
 app.include_router(departments.router, prefix="/api", tags=["departments"])
@@ -62,3 +62,4 @@ app.include_router(agent.router, prefix="/api", tags=["agent"])
 app.include_router(stats.router, prefix="/api/stats", tags=["statistics"])
 app.include_router(ppt.router, prefix="/api", tags=["ppt"])
 app.include_router(pdf.router, prefix="/api", tags=["pdf"])
+app.include_router(llm.router, prefix="/api/llm", tags=["llm"])

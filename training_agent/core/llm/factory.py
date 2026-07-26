@@ -132,19 +132,33 @@ def is_vision_enabled() -> bool:
 _CLIENT_CACHE: dict[tuple, object] = {}
 
 
-def get_llm_client(purpose: str = PURPOSE_DEFAULT, timeout: Optional[float] = None):
+def get_llm_client(
+    purpose: str = PURPOSE_DEFAULT,
+    timeout: Optional[float] = None,
+    profile_override: Optional[LLMProfile] = None,
+):
     """获取 LLM 客户端(策略模式 + 工厂 + 缓存)。
 
     Args:
-        purpose: classify / chat / vision / default
+        purpose: classify / chat / vision / default(仅当 profile_override 为 None 时生效)
         timeout: 可选覆盖 profile 中的超时
+        profile_override: 显式传入的 LLMProfile(多模型可配置场景)。
+            传入后忽略 purpose 装配,直接使用该 profile 构造 client;
+            不传则行为与改造前完全一致(向后兼容)。
 
     Returns:
         LLMClient 实例
+
+    Note:
+        缓存 key 含 profile 全部维度(含 api_key),天然按"用户+模型"隔离——
+        不同用户的自定义模型即便配置相同,api_key 不同也不会串客。
     """
     from core.llm.client import LLMClient  # 延迟导入,避免循环
 
-    profile = get_llm_profile(purpose)
+    if profile_override is not None:
+        profile = profile_override
+    else:
+        profile = get_llm_profile(purpose)
     effective_timeout = float(timeout) if timeout is not None else profile.timeout
 
     cache_key = (

@@ -20,6 +20,9 @@ dependencies = [
     # 否则 fresh 环境 `from core.rag.tokenizer import ...` 会 ImportError。
     "jieba>=0.42.0",
     "python-jose[cryptography]>=3.3.0",
+    # 用户自定义模型 api_key 的 Fernet 对称加密(多模型可配置)。
+    # 虽随 python-jose[cryptography] 间接安装, 这里显式声明以保证 fresh 环境可用。
+    "cryptography>=42.0.0",
     "python-multipart>=0.0.20",
     "pypdf>=5.1.0",
     "pypdfium2>=4.0.0",

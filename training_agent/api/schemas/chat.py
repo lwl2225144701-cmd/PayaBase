@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -5,6 +7,11 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1)
     knowledge_base_id: str | None = None
     web_search: bool | None = None
+    # 多模型可配置: 显式指定本次对话使用的模型(覆盖用户首选/系统默认)。
+    # 形如 "builtin:deepseek-v4-flash" / "custom:<uuid>";为空回落首选 -> 系统默认。
+    model_id: str | None = None
+    # 思考模式: fast(快速简明) / deep(深度推理);为空由模型默认行为决定。
+    thinking_mode: Literal["fast", "deep"] | None = None
 
 
 class ChatResponse(BaseModel):

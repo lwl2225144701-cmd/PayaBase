@@ -40,7 +40,9 @@ class TaskProfile:
         return "\n".join(lines)
 
 
-def select_task_profile(*, route: str, query: str) -> TaskProfile:
+def select_task_profile(
+    *, route: str, query: str, thinking_mode: str | None = None
+) -> TaskProfile:
     text = (query or "").strip()
     content_type = _infer_content_type(text)
     evidence_policy = _infer_evidence_policy(text)
@@ -56,6 +58,17 @@ def select_task_profile(*, route: str, query: str) -> TaskProfile:
         "优先复用内部资料和知识库证据，不要编造事实。",
         "只有内部资料不足且问题确实依赖外部公开信息时，才允许调用 web_search。",
     ]
+
+    # 思考模式: 来自聊天页"快速/深度"切换, 追加到约束(不影响证据/路由策略)。
+    if thinking_mode == "deep":
+        constraints.append(
+            "采用深度思考模式：在作答前进行更充分的推理、多角度分析与自我校验，"
+            "宁可稍长也要保证严谨与完整。"
+        )
+    elif thinking_mode == "fast":
+        constraints.append(
+            "采用快速思考模式：优先给出简明直接、切中要害的回答，避免过度展开。"
+        )
 
     search_focus_rule = "none"
     # 合并后的单一分支：internal_first_external_supplement 同时设置搜索焦点与补充约束

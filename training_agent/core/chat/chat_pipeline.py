@@ -99,6 +99,8 @@ async def handle_chat(
     db: AsyncSession,
     current_user: UserInfo,
     web_search: bool | None = None,
+    model_id: str | None = None,
+    thinking_mode: str | None = None,
 ):
     """Core chat logic shared by both JSON and form-data routes."""
     # Filter out empty file entries
@@ -209,6 +211,7 @@ async def handle_chat(
                     query=message,
                     has_attachments=bool(all_attachments),
                     has_active_kb=bool(state.active_kb_id),
+                    thinking_mode=thinking_mode,
                 ),
             )
 
@@ -316,8 +319,26 @@ async def handle_chat(
                     db.add(conv)
                     await db.commit()
 
-            # 业务层不再感知 model / base_url / provider,通过工厂按 purpose 取
-            llm = get_llm_client("chat")
+            # 多模型可配置: 解析本次请求应使用的模型 profile。
+            # model_id=None 且用户无首选 -> 回落系统默认(.env);行为与改造前一致。
+            # 解析失败(模型不存在/未配置) -> 输出可读错误块并结束, 不崩。
+            try:
+                from core.application.llm.preference_service import LlmPreferenceService
+
+                profile = await LlmPreferenceService(db).resolve_chat_profile(
+                    current_user.id, model_id
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.error("[Chat] 模型解析失败: %s", e, exc_info=True)
+                yield format_sse_chunk(
+                    content=f"⚠️ 模型不可用：{e}",
+                    citations=[],
+                    finished=True,
+                    attachment_used=state.attachment_used,
+                )
+                return
+            # 业务层不再感知 model / base_url / provider,通过工厂按 profile 取
+            llm = get_llm_client("chat", profile_override=profile)
             chat_model = llm.model  # 仅用于日志
 
             t_context = time.time()
