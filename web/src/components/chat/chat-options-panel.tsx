@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Globe, Plus, Settings as SettingsIcon, Zap } from "lucide-react";
+import { Check, ChevronDown, Globe, Plus, Settings as SettingsIcon, Zap } from "lucide-react";
 import * as Tabs from "@radix-ui/react-tabs";
 
 import { type LlmModelInfo, type ModelId } from "@/lib/llm-models";
@@ -57,6 +57,8 @@ export function ChatOptionsPanel({
   }, [open, onOpenChange]);
 
   const allModels = models;
+  const currentModel = models.find((m) => m.id === modelId);
+  const buttonLabel = currentModel?.shortName || currentModel?.displayName || "选择模型";
 
   return (
     <>
@@ -65,10 +67,10 @@ export function ChatOptionsPanel({
         disabled={disabled}
         onClick={() => onOpenChange(!open)}
         className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-background/70 px-2 py-1 text-xs shadow-sm transition-colors hover:bg-background disabled:opacity-50"
-        title="输入选项"
+        title="选择模型与选项"
       >
-        <SlidersIcon className="h-3 w-3 opacity-70" />
-        <span>选项</span>
+        <span className="font-medium text-foreground">{buttonLabel}</span>
+        <ChevronDown className="h-3 w-3 opacity-60" />
       </button>
 
       {open && (

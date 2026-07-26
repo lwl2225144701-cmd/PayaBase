@@ -8,7 +8,6 @@ import { api } from "@/lib/api";
 import AttachmentUpload, { AttachmentState } from "./attachment-upload";
 import FeishuAuthModal from "./feishu-auth-modal";
 import DriveLinkModal from "./drive-link-modal";
-import { ModelSelector } from "./model-selector";
 import { ChatOptionsPanel } from "./chat-options-panel";
 import { KnowledgeSourcesPanel } from "./knowledge-sources-panel";
 import {
@@ -786,14 +785,8 @@ msg.content || (msg.artifacts && msg.artifacts.length > 0) ? (
             />
 
             <div className="mt-3 flex items-center justify-between gap-3 border-t pt-3">
-              {/* LEFT: 模型选择器 + 选项浮层 + 来源浮层 */}
+              {/* LEFT: 选项浮层 + 来源浮层 */}
               <div className="relative flex items-center gap-2 text-xs text-muted-foreground">
-                <ModelSelector
-                  value={selectedModelId}
-                  models={availableModels}
-                  onChange={setSelectedModelId}
-                  disabled={loading}
-                />
                 <ChatOptionsPanel
                   webSearch={webSearchMode === "on"}
                   onWebSearchChange={(v) => setWebSearchMode(v ? "on" : "off")}
