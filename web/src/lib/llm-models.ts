@@ -15,6 +15,8 @@ export type Provider = "openai" | "openai_compatible" | "ollama";
 export interface LlmModelInfo {
   id: ModelId;
   displayName: string;
+  /** 输入区 chip 用的简称,空则用 displayName */
+  shortName?: string;
   provider: Provider;
   baseUrl?: string;
   modelName?: string;
@@ -28,6 +30,7 @@ export const BUILTIN_MODELS: LlmModelInfo[] = [
   {
     id: "builtin:deepseek-v4-flash",
     displayName: "DeepSeek-V4-Flash",
+    shortName: "DS 快速",
     provider: "openai_compatible",
     baseUrl: "https://api.deepseek.com/v1",
     modelName: "deepseek-v4-flash",
@@ -37,6 +40,7 @@ export const BUILTIN_MODELS: LlmModelInfo[] = [
   {
     id: "builtin:glm-5.2",
     displayName: "GLM-5.2",
+    shortName: "GLM 5.2",
     provider: "openai_compatible",
     baseUrl: "https://open.bigmodel.cn/api/paas/v4",
     modelName: "glm-5.2",
@@ -46,6 +50,7 @@ export const BUILTIN_MODELS: LlmModelInfo[] = [
   {
     id: "builtin:hy3",
     displayName: "Hy3",
+    shortName: "Hy3",
     provider: "openai_compatible",
     baseUrl: "https://api.hy3.example/v1",
     modelName: "hy3",
@@ -60,11 +65,13 @@ export const DEFAULT_MODEL_ID: ModelId = "builtin:deepseek-v4-flash";
 export function getModelDisplayName(
   id: ModelId | null | undefined,
   customModels: LlmModelInfo[],
+  /** true: 用 shortName(输入区 chip);false: 用 displayName(完整名) */
+  short: boolean = false,
 ): string {
   if (!id) return "选择模型";
   const builtin = BUILTIN_MODELS.find((m) => m.id === id);
-  if (builtin) return builtin.displayName;
+  if (builtin) return short && builtin.shortName ? builtin.shortName : builtin.displayName;
   const custom = customModels.find((m) => m.id === id);
-  if (custom) return custom.displayName;
+  if (custom) return short && custom.shortName ? custom.shortName : custom.displayName;
   return "未知模型";
 }

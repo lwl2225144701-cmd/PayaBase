@@ -17,7 +17,8 @@ import {
   type ModelId,
 } from "@/lib/llm-models";
 import { ArtifactProgressCard } from "./artifact-progress-card";
-import { Copy, Send, Share2, Star } from "lucide-react";
+import { Copy, Send, Share2, Star, ChevronDown } from "lucide-react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 
 interface ArtifactInfo {
   type: "ppt" | "pdf";
@@ -328,32 +329,67 @@ export default function ChatPage({
     return (
       <div className="mt-3 rounded-md border border-border/70 bg-background/60 p-3">
         <div className="mb-2 text-xs font-medium text-muted-foreground">参考来源</div>
-        <div className="flex flex-wrap gap-2">
+        <div className="space-y-1.5">
           {normalized.map((citation, index) => (
-            <span
+            <div
               key={index}
-              className="inline-flex max-w-[280px] flex-col gap-0.5 rounded-md border bg-background/70 px-2.5 py-1.5 text-xs shadow-sm"
+              className="flex items-center justify-between gap-3 rounded-md border border-border/40 bg-background/70 px-3 py-2 text-xs shadow-sm"
               title={JSON.stringify(citation)}
             >
-              <span className="flex items-center gap-1.5">
+              <div className="flex min-w-0 items-center gap-2">
                 <span className="font-medium text-primary">[{index + 1}]</span>
-                <span className="truncate font-medium text-foreground">{renderCitationTitle(citation)}</span>
-              </span>
-              <span className="flex flex-wrap items-center gap-x-2 text-[10px] text-muted-foreground">
+                <span className="truncate font-medium text-foreground">
+                  {renderCitationTitle(citation)}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
                 {citation.chunk_id && (
-                  <span className="font-mono truncate">chunk: {citation.chunk_id}</span>
+                  <span className="font-mono truncate">chunk: {citation.chunk_id.slice(0, 8)}</span>
                 )}
                 {typeof citation.score === "number" && (
                   citation.score_type === "rerank" ? (
-                    <span>相关度: {(citation.score * 100).toFixed(1)}%</span>
+                    <span className="font-medium text-foreground">相关度 {(citation.score * 100).toFixed(1)}%</span>
                   ) : (
                     <span title="RRF 融合分仅用于排序，不代表相关度">RRF: {citation.score.toFixed(4)}</span>
                   )
                 )}
-              </span>
-            </span>
+              </div>
+            </div>
           ))}
         </div>
+      </div>
+    );
+  };
+
+  // 占位:根据 AI 消息内容动态生成的追问建议 chips
+  // 真实接入后由后端在 SSE 流末尾 yield followup_questions: string[]
+  const renderFollowups = (msg: ChatMessage) => {
+    if (msg.role !== "assistant" || !msg.content) return null;
+    // 用 mock 池按 content 哈希稳定映射,让追问与答案主题相关
+    const pool = [
+      "它的具体内涵是什么?",
+      "如何理解这一观点?",
+      "有哪些政策文件提及?",
+      "实际应用中要注意什么?",
+      "和其他概念有什么区别?",
+      "能否举一个实际例子?",
+    ];
+    const seed = msg.content.length;
+    const picks = [pool[seed % 3], pool[(seed + 1) % 3], pool[(seed + 3) % 3]];
+    return (
+      <div className="mt-3 flex flex-wrap gap-2">
+        {picks.map((q, i) => (
+          <button
+            key={i}
+            type="button"
+            disabled={loading}
+            onClick={() => setInput(q)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-background/70 px-3 py-1 text-xs text-muted-foreground shadow-sm transition-colors hover:border-primary/40 hover:text-foreground"
+          >
+            <SparkleIcon className="h-3 w-3 text-primary/70" />
+            <span>{q}</span>
+          </button>
+        ))}
       </div>
     );
   };
@@ -518,23 +554,47 @@ export default function ChatPage({
           <div className="mt-0.5 text-xs text-muted-foreground">PayaBase · AI</div>
         </div>
         <div className="flex items-center gap-2">
-          <select
-            value={currentKBId}
-            onChange={(e) => setCurrentKBId(e.target.value)}
-            disabled={loading || knowledgeBases.length === 0}
-            className="h-9 max-w-[260px] rounded-md border border-input bg-background/70 px-3 text-sm shadow-sm"
-            title="选择知识库"
-          >
-            {knowledgeBases.length === 0 ? (
-              <option value="">暂无可用知识库</option>
-            ) : (
-              knowledgeBases.map((kb) => (
-                <option key={kb.id} value={kb.id}>
-                  {kb.name}
-                </option>
-              ))
-            )}
-          </select>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                disabled={loading || knowledgeBases.length === 0}
+                className="inline-flex h-9 max-w-[200px] items-center gap-1 rounded-md border border-input bg-background/70 px-3 text-sm shadow-sm disabled:opacity-50"
+                title="选择知识库"
+              >
+                <span className="truncate">
+                  {knowledgeBases.find((k) => k.id === currentKBId)?.name || "选择知识库"}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={4}
+                className="z-50 min-w-[180px] rounded-md border border-border/70 bg-background/95 p-1 shadow-lg backdrop-blur"
+              >
+                {knowledgeBases.length === 0 ? (
+                  <div className="px-3 py-2 text-xs text-muted-foreground">暂无可用知识库</div>
+                ) : (
+                  knowledgeBases.map((kb) => (
+                    <DropdownMenu.Item
+                      key={kb.id}
+                      onSelect={() => setCurrentKBId(kb.id)}
+                      className={`flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm outline-none transition-colors ${
+                        kb.id === currentKBId ? "bg-primary/10 text-foreground" : "hover:bg-muted/60"
+                      }`}
+                    >
+                      <span className="flex-1 truncate">{kb.name}</span>
+                      {kb.id === currentKBId && (
+                        <span className="text-primary">✓</span>
+                      )}
+                    </DropdownMenu.Item>
+                  ))
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
           <Button variant="outline" size="icon" className="h-9 w-9 bg-background/70 shadow-sm" disabled title="收藏">
             <Star className="h-4 w-4" />
           </Button>
@@ -602,10 +662,11 @@ export default function ChatPage({
 	                      </div>
 	                    )}
                     {msg.role === "assistant" ? (
-	                      msg.content || (msg.artifacts && msg.artifacts.length > 0) ? (
-	                        <>
+msg.content || (msg.artifacts && msg.artifacts.length > 0) ? (
+                        <>
                           {msg.content && <MarkdownRenderer content={msg.content} />}
                           {renderCitations(msg.citations || (msg.agent?.citations as any))}
+                          {!loading && renderFollowups(msg)}
                           {msg.role === "assistant" && <RetrievalProcessCard agent={msg.agent} />}
                           {msg.artifacts?.map((a, j) => (
 	                            <div key={j} className="mt-3">
@@ -704,89 +765,73 @@ export default function ChatPage({
 
       <div className="shrink-0 border-t bg-background/40 px-6 py-5">
         <div className="mx-auto max-w-[920px]">
-          <div className="mb-3 flex flex-wrap gap-2">
-            <button type="button" className="h-8 rounded-full border bg-background/70 px-3 text-xs text-muted-foreground shadow-sm hover:text-foreground" disabled>
-              如何设计培训体系？
-            </button>
-            <button type="button" className="h-8 rounded-full border bg-background/70 px-3 text-xs text-muted-foreground shadow-sm hover:text-foreground" disabled>
-              如何评估培训效果？
-            </button>
-            <button type="button" className="h-8 rounded-full border bg-background/70 px-3 text-xs text-muted-foreground shadow-sm hover:text-foreground" disabled>
-              给我一份落地计划
-            </button>
-          </div>
-
           <form onSubmit={handleSubmit} className="rounded-2xl border border-border/70 bg-background/75 backdrop-blur supports-[backdrop-filter]:bg-background/60 shadow-sm px-4 py-3">
-            <div className="flex gap-3">
             <textarea
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={attachments.length > 0 ? "请输入关于附件的问题..." : "请输入你的问题...（Enter 发送，Shift + Enter 换行）"}
+              placeholder={attachments.length > 0 ? "请输入关于附件的问题..." : "有问题尽管问 PayaBase"}
               disabled={loading}
               rows={2}
               className="min-h-[44px] w-full resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
-            <Button
-              type="submit"
-              disabled={loading}
-              size="icon"
-              className="h-10 w-10 shrink-0 rounded-xl bg-[linear-gradient(90deg,rgba(37,99,235,1),rgba(147,51,234,1))] text-white hover:opacity-95 shadow-sm"
-              title="发送"
-            >
-              <Send className="h-4 w-4" />
-            </Button>
-          </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-            <AttachmentUpload
-              attachments={attachments}
-              onChange={setAttachments}
-              kbId={currentKBId}
-              disabled={loading}
-              fileInputRef={fileInputRef}
-            />
-            <div className="relative flex items-center gap-2 text-xs text-muted-foreground">
-              {/* 模型选择器 */}
-              <ModelSelector
-                value={selectedModelId}
-                customModels={customModels}
-                onChange={setSelectedModelId}
-                disabled={loading}
-              />
-              {/* 选项浮层:联网搜索 switch + 思考模式 tabs + 内置模型 */}
-              <ChatOptionsPanel
-                webSearch={webSearchMode === "on"}
-                onWebSearchChange={(v) => {
-                  setWebSearchMode(v ? "on" : "off");
-                  // 保持与旧实现的 stream 行为兼容:同时设 webSearchMode
-                }}
-                thinkingMode={thinkingMode}
-                onThinkingModeChange={setThinkingMode}
-                modelId={selectedModelId}
-                onModelIdChange={setSelectedModelId}
-                customModels={customModels}
-                open={optionsOpen}
-                onOpenChange={(o) => {
-                  setOptionsOpen(o);
-                  if (o) setSourcesOpen(false);
-                }}
-                disabled={loading}
-              />
-              {/* 知识来源浮层 */}
-              <KnowledgeSourcesPanel
-                open={sourcesOpen}
-                onOpenChange={(o) => {
-                  setSourcesOpen(o);
-                  if (o) setOptionsOpen(false);
-                }}
-                onPickLocalFile={() => fileInputRef.current?.click()}
-                onOpenFeishu={() => setShowFeishuModal(true)}
-                onOpenDrive={() => setShowDriveModal(true)}
-                hasKnowledgeBase={Boolean(currentKBId)}
-                disabled={loading}
-              />
+            <div className="mt-3 flex items-center justify-between gap-3 border-t pt-3">
+              {/* LEFT: 模型选择器 + 选项浮层 + 来源浮层 */}
+              <div className="relative flex items-center gap-2 text-xs text-muted-foreground">
+                <ModelSelector
+                  value={selectedModelId}
+                  customModels={customModels}
+                  onChange={setSelectedModelId}
+                  disabled={loading}
+                />
+                <ChatOptionsPanel
+                  webSearch={webSearchMode === "on"}
+                  onWebSearchChange={(v) => setWebSearchMode(v ? "on" : "off")}
+                  thinkingMode={thinkingMode}
+                  onThinkingModeChange={setThinkingMode}
+                  modelId={selectedModelId}
+                  onModelIdChange={setSelectedModelId}
+                  customModels={customModels}
+                  open={optionsOpen}
+                  onOpenChange={(o) => {
+                    setOptionsOpen(o);
+                    if (o) setSourcesOpen(false);
+                  }}
+                  disabled={loading}
+                />
+                <KnowledgeSourcesPanel
+                  open={sourcesOpen}
+                  onOpenChange={(o) => {
+                    setSourcesOpen(o);
+                    if (o) setOptionsOpen(false);
+                  }}
+                  onPickLocalFile={() => fileInputRef.current?.click()}
+                  onOpenFeishu={() => setShowFeishuModal(true)}
+                  onOpenDrive={() => setShowDriveModal(true)}
+                  hasKnowledgeBase={Boolean(currentKBId)}
+                  disabled={loading}
+                />
+              </div>
+              {/* RIGHT: 附件 + 发送 */}
+              <div className="flex items-center gap-2">
+                <AttachmentUpload
+                  attachments={attachments}
+                  onChange={setAttachments}
+                  kbId={currentKBId}
+                  disabled={loading}
+                  fileInputRef={fileInputRef}
+                />
+                <Button
+                  type="submit"
+                  disabled={loading}
+                  size="icon"
+                  className="h-10 w-10 shrink-0 rounded-xl bg-[linear-gradient(90deg,rgba(37,99,235,1),rgba(147,51,234,1))] text-white hover:opacity-95 shadow-sm"
+                  title="发送"
+                >
+                  <Send className="h-4 w-4" />
+                </Button>
+              </div>
             </div>
-          </div>
           </form>
         </div>
       </div>
@@ -803,5 +848,17 @@ export default function ChatPage({
         onClose={() => setShowDriveModal(false)}
       />
     </div>
+  );
+}
+
+function SparkleIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+    >
+      <path d="M12 2L13.5 8.5L20 10L13.5 11.5L12 18L10.5 11.5L4 10L10.5 8.5L12 2Z" />
+    </svg>
   );
 }

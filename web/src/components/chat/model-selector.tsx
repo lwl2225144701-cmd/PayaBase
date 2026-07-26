@@ -21,7 +21,7 @@ export function ModelSelector({ value, customModels, onChange, disabled }: Model
   const router = useRouter();
   const allModels = [...BUILTIN_MODELS, ...customModels];
   const current = allModels.find((m) => m.id === value) ?? BUILTIN_MODELS[0];
-  const label = current?.displayName ?? "选择模型";
+  const label = current?.shortName || current?.displayName || "选择模型";
 
   return (
     <DropdownMenu.Root>
