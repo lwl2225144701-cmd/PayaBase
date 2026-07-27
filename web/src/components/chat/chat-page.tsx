@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { MarkdownRenderer } from "@/components/ui/markdown";
 import { api } from "@/lib/api";
-import AttachmentUpload, { AttachmentState } from "./attachment-upload";
+import { type AttachmentState } from "./attachment-upload";
 import FeishuAuthModal from "./feishu-auth-modal";
 import DriveLinkModal from "./drive-link-modal";
 import { ChatOptionsPanel } from "./chat-options-panel";
@@ -815,14 +815,14 @@ msg.content || (msg.artifacts && msg.artifacts.length > 0) ? (
                   disabled={loading}
                 />
               </div>
-              {/* RIGHT: 附件 + 发送 */}
+              {/* RIGHT: 发送 */}
               <div className="flex items-center gap-2">
-                <AttachmentUpload
-                  attachments={attachments}
-                  onChange={setAttachments}
-                  kbId={currentKBId}
-                  disabled={loading}
-                  fileInputRef={fileInputRef}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  className="hidden"
+                  multiple
+                  accept=".pdf,.docx,.doc,.txt,.md,.png,.jpg,.jpeg,.gif,.webp,.bmp"
                 />
                 <Button
                   type="submit"
