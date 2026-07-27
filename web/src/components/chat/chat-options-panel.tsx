@@ -78,47 +78,8 @@ export function ChatOptionsPanel({
           ref={panelRef}
           className="absolute bottom-full left-0 z-40 mb-2 w-[300px] rounded-lg border border-border/70 bg-background/95 p-3 shadow-xl backdrop-blur"
         >
-          {/* 联网搜索 */}
-          <div className="flex items-center justify-between border-b border-border/40 pb-3">
-            <div className="flex items-center gap-2 text-sm">
-              <Globe className="h-4 w-4 text-muted-foreground" />
-              <span>联网搜索</span>
-            </div>
-            <Switch checked={webSearch} onChange={onWebSearchChange} disabled={disabled} />
-          </div>
-
-          {/* 思考模式 */}
-          <div className="border-b border-border/40 py-3">
-            <div className="mb-2 flex items-center gap-2 text-sm">
-              <Zap className="h-4 w-4 text-muted-foreground" />
-              <span>思考模式</span>
-            </div>
-            <Tabs.Root
-              value={thinkingMode}
-              onValueChange={(v) => onThinkingModeChange(v as "fast" | "deep")}
-            >
-              <Tabs.List className="inline-flex rounded-md border border-border/60 bg-muted/40 p-0.5">
-                {(["fast", "deep"] as const).map((v) => {
-                  const label = v === "fast" ? "快速" : "深度";
-                  return (
-                    <Tabs.Trigger
-                      key={v}
-                      value={v}
-                      disabled={disabled}
-                      className={`rounded px-3 py-1 text-xs transition-colors data-[state=active]:bg-background data-[state=active]:shadow-sm ${
-                        v === "deep" ? "ml-0.5" : ""
-                      }`}
-                    >
-                      {label}
-                    </Tabs.Trigger>
-                  );
-                })}
-              </Tabs.List>
-            </Tabs.Root>
-          </div>
-
-          {/* 内置模型列表 */}
-          <div className="py-2">
+          {/* 内置模型列表 - 紧靠 DS 按钮上方 */}
+          <div className="pb-2">
             <div className="mb-1.5 text-xs text-muted-foreground">内置模型</div>
             <div className="space-y-0.5">
               {allModels.map((m) => {
@@ -155,6 +116,45 @@ export function ChatOptionsPanel({
                 );
               })}
             </div>
+          </div>
+
+          {/* 联网搜索 */}
+          <div className="flex items-center justify-between border-t border-border/40 pt-3">
+            <div className="flex items-center gap-2 text-sm">
+              <Globe className="h-4 w-4 text-muted-foreground" />
+              <span>联网搜索</span>
+            </div>
+            <Switch checked={webSearch} onChange={onWebSearchChange} disabled={disabled} />
+          </div>
+
+          {/* 思考模式 */}
+          <div className="border-t border-border/40 pt-3">
+            <div className="mb-2 flex items-center gap-2 text-sm">
+              <Zap className="h-4 w-4 text-muted-foreground" />
+              <span>思考模式</span>
+            </div>
+            <Tabs.Root
+              value={thinkingMode}
+              onValueChange={(v) => onThinkingModeChange(v as "fast" | "deep")}
+            >
+              <Tabs.List className="inline-flex rounded-md border border-border/60 bg-muted/40 p-0.5">
+                {(["fast", "deep"] as const).map((v) => {
+                  const label = v === "fast" ? "快速" : "深度";
+                  return (
+                    <Tabs.Trigger
+                      key={v}
+                      value={v}
+                      disabled={disabled}
+                      className={`rounded px-3 py-1 text-xs transition-colors data-[state=active]:bg-background data-[state=active]:shadow-sm ${
+                        v === "deep" ? "ml-0.5" : ""
+                      }`}
+                    >
+                      {label}
+                    </Tabs.Trigger>
+                  );
+                })}
+              </Tabs.List>
+            </Tabs.Root>
           </div>
 
           {/* 跳转设置 */}
