@@ -58,8 +58,8 @@ class Settings(BaseSettings):
     # LLM
     llm_provider: str = "openai"
     llm_api_key: str = "xxx"
-    llm_base_url: str = "https://api.openai.com/v1"
-    llm_model: str = "gpt-4"
+    llm_base_url: str = "http://localhost:11434/v1"
+    llm_model: str = "qwen2.5:7b"
 
     # Rerank
     rerank_service_url: str = "http://rerank-service:8003"

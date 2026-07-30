@@ -473,6 +473,6 @@ class QwenClient(LLMClient):
         """Initialize Qwen client."""
         super().__init__(
             provider=PROVIDER_OPENAI,
-            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-            model="qwen-plus",
+            base_url="http://localhost:11434/v1",
+            model="qwen2.5:7b",
         )
