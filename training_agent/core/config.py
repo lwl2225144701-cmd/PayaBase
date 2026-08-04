@@ -104,6 +104,11 @@ class Settings(BaseSettings):
     search_failure_cooldown_sec: int = 60
     search_fallback_engine: str = "bing"
 
+    # Docling 文档解析服务 (docling-serve)
+    # 留空 = 不启用 Docling，自动降级到内置解析器 (pypdf/python-docx)
+    docling_service_url: str = ""
+    docling_timeout: int = 300  # CPU 解析大文档较慢，给足超时
+
     # PPT Generation
     ppt_minio_bucket: str = "ppt-files"
 

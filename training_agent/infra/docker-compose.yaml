@@ -37,11 +37,19 @@ services:
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
+      # CORS：让浏览器从前端 dev(3002/3000) 跨域读 presigned URL；
+      # 仅编辑器贴纸依赖（CanvasAssetNode 设了 crossOrigin="anonymous"，需要 CORS 头才能不污染 canvas）。
+      # 素材库网格 <img> 无 crossOrigin，不依赖此处。
+      MINIO_CORS_ALLOW_ORIGIN: "http://localhost:3002,http://127.0.0.1:3002,http://localhost:3000,http://127.0.0.1:3000"
+      MINIO_CORS_ALLOW_METHODS: "GET"
+      MINIO_CORS_ALLOW_HEADERS: "*"
+      MINIO_CORS_MAX_AGE: "604800"
     ports:
       - "9000:9000"
       - "9001:9001"
     volumes:
       - minio_data:/data
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 5s
@@ -133,6 +141,25 @@ services:
       timeout: 10s
       retries: 3
 
+  docling:
+    container_name: training-docling
+    image: quay.io/docling-project/docling-serve-cpu:latest
+    environment:
+      - DOCLING_SERVE_ENABLE_UI=true
+    ports:
+      - "5001:5001"
+    volumes:
+      # 模型缓存（首次启动下载 layout/tableformer 模型，持久化避免重复下载）
+      - docling_models:/opt/app-root/src/.cache
+    healthcheck:
+      # 镜像内无 curl，用 python 探测；首次启动需下载模型，重试次数给足
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://localhost:5001/v1/health', timeout=5)\""]
+      interval: 10s
+      timeout: 10s
+      retries: 60
+      start_period: 30s
+    restart: unless-stopped
+
   celery-worker:
     container_name: training-celery-worker
     build:
@@ -163,6 +190,7 @@ services:
       - VECTOR_SERVICE_URL=http://vectord:8001
       - RERANK_SERVICE_URL=http://rerankd:8003
       - SEARCH_SERVICE_URL=http://searchd:8004
+      - DOCLING_SERVICE_URL=http://docling:5001
       - PPT_MINIO_BUCKET=ppt-files
       - PDF_MINIO_BUCKET=pdf-files
       - CELERY_BROKER_URL=redis://redis:6379/0
@@ -182,3 +210,4 @@ volumes:
   redis_data:
   minio_data:
   modelscope_cache:
+  docling_models:

@@ -223,6 +223,31 @@ def parse_image_document(
     ]
 
 
+def _try_docling_parse(
+    file_data: bytes,
+    filename: str,
+) -> LCDocument | None:
+    """尝试用 Docling 端口解析文档为 Markdown Document。
+
+    未配置或解析失败时返回 None（调用方降级到内置解析器）。
+    """
+    from core.application.document_parsing import get_document_parser
+    from core.domain.document_parsing.port import DocumentParseError
+
+    parser = get_document_parser()
+    if parser is None:
+        return None
+    try:
+        parsed = parser.parse(filename, file_data)
+    except DocumentParseError as e:
+        logger.warning(f"[Stage2] Docling 解析失败，降级到内置解析器: {e}")
+        return None
+    if not parsed.content or not parsed.content.strip():
+        logger.warning("[Stage2] Docling 解析结果为空，降级到内置解析器")
+        return None
+    return LCDocument(page_content=parsed.content, metadata={"parser_type": parsed.parser_name, "content_format": parsed.content_format})
+
+
 def parse_document_to_langchain(
     file_data: bytes,
     file_ext: str,
@@ -235,6 +260,16 @@ def parse_document_to_langchain(
 ) -> list[LCDocument]:
     """Unified parser adapter for the indexing pipeline."""
     if file_ext == "pdf":
+        # 优先 Docling（结构化 Markdown，表格/多栏/OCR 更强），失败降级 PDFParser
+        filename = f"{title or doc_id}.pdf"
+        docling_doc = _try_docling_parse(file_data, filename)
+        if docling_doc is not None:
+            docling_doc.metadata.update(
+                _base_metadata(kb_id, doc_id, tenant_id, file_ext, docling_doc.metadata["parser_type"], title, source_type, source_url)
+                | {"content_format": docling_doc.metadata.get("content_format", "markdown")}
+            )
+            return [docling_doc]
+
         from core.rag.pdf_parser import PDFParser
 
         parser = PDFParser()
@@ -256,6 +291,16 @@ def parse_document_to_langchain(
         return parse_markdown_document(file_data, kb_id, doc_id, tenant_id, file_ext, title, source_type, source_url)
 
     if file_ext in WORD_EXTENSIONS:
+        # docx 优先 Docling（表格原生转 Markdown）；.doc 旧格式仍由 parse_word_document 报错提示
+        if file_ext == "docx":
+            filename = f"{title or doc_id}.docx"
+            docling_doc = _try_docling_parse(file_data, filename)
+            if docling_doc is not None:
+                docling_doc.metadata.update(
+                    _base_metadata(kb_id, doc_id, tenant_id, file_ext, docling_doc.metadata["parser_type"], title, source_type, source_url)
+                    | {"content_format": docling_doc.metadata.get("content_format", "markdown")}
+                )
+                return [docling_doc]
         return parse_word_document(file_data, kb_id, doc_id, tenant_id, file_ext, title, source_type, source_url)
 
     if file_ext in IMAGE_EXTENSIONS:
@@ -501,9 +546,14 @@ def build_chunks_data(documents: list[LCDocument], file_ext: str) -> list[dict]:
     """Build chunk records with file-type aware chunking metadata."""
     from core.rag.chunker import TextChunker
 
-    chunk_size, chunk_overlap, chunk_type = get_chunk_policy(file_ext)
+    # Docling 产出为结构化 Markdown，pdf/docx 也走 heading-aware 分块策略
+    effective_type = file_ext
+    if documents and documents[0].metadata.get("parser_type") == "docling":
+        effective_type = "md"
+
+    chunk_size, chunk_overlap, chunk_type = get_chunk_policy(effective_type)
     chunker = TextChunker(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
-    chunk_docs = chunker.chunk_documents(documents, file_type=file_ext)
+    chunk_docs = chunker.chunk_documents(documents, file_type=effective_type)
 
     chunks_data = []
     for chunk_doc in chunk_docs:

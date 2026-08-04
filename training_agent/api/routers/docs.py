@@ -34,9 +34,33 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _try_docling_extract(file_data: bytes, file_ext: str) -> str | None:
+    """优先用 Docling 端口提取预览文本。未配置或失败时返回 None（降级内置提取）。"""
+    from core.application.document_parsing import get_document_parser
+    from core.domain.document_parsing.port import DocumentParseError
+
+    parser = get_document_parser()
+    if parser is None:
+        return None
+    try:
+        parsed = parser.parse(f"preview.{file_ext}", file_data)
+    except DocumentParseError as e:
+        logger.warning(f"[DocPreview] Docling 提取失败，降级到内置提取: {e}")
+        return None
+    if not parsed.content or not parsed.content.strip():
+        return None
+    return parsed.content
+
+
 def _extract_text(file_data: bytes, file_ext: str) -> str:
     """从原始文件字节提取可预览文本（用于文档切片详情页）。"""
     file_ext = file_ext.lower().lstrip(".")
+    if file_ext in ("pdf", "docx"):
+        # 优先 Docling（预览即结构化 Markdown，表格/多栏还原更好），失败降级内置提取
+        docling_md = _try_docling_extract(file_data, file_ext)
+        if docling_md is not None:
+            return docling_md
+
     if file_ext == "pdf":
         from pypdf import PdfReader
 

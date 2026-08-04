@@ -43,14 +43,39 @@ class InstantFileParser:
         if ext in IMAGE_EXTENSIONS:
             return self._parse_image(content, ext)
         elif ext == "pdf":
-            return self._parse_pdf(content)
+            return self._parse_pdf(content, filename)
         elif ext in ("docx", "doc"):
-            return self._parse_docx(content)
+            return self._parse_docx(content, filename)
         else:
             return self._parse_text(content)
 
-    def _parse_pdf(self, content: bytes) -> str:
+    def _try_docling(self, filename: str, content: bytes) -> str | None:
+        """优先用 Docling 端口解析（结构化 Markdown）。
+
+        未配置或失败时返回 None，调用方降级到内置解析逻辑。
+        """
+        from core.application.document_parsing import get_document_parser
+        from core.domain.document_parsing.port import DocumentParseError
+
+        parser = get_document_parser()
+        if parser is None:
+            return None
+        try:
+            parsed = parser.parse(filename, content)
+        except DocumentParseError as e:
+            logger.warning(f"[InstantParser] Docling 解析失败，降级到内置解析器: {e}")
+            return None
+        if not parsed.content or not parsed.content.strip():
+            logger.warning("[InstantParser] Docling 解析结果为空，降级到内置解析器")
+            return None
+        return parsed.content
+
+    def _parse_pdf(self, content: bytes, filename: str) -> str:
         """Extract text and images from PDF."""
+        docling_md = self._try_docling(filename, content)
+        if docling_md is not None:
+            return docling_md
+
         from pypdf import PdfReader
 
         reader = PdfReader(io.BytesIO(content))
@@ -84,8 +109,12 @@ class InstantFileParser:
 
         return "\n\n".join(parts) if parts else ""
 
-    def _parse_docx(self, content: bytes) -> str:
+    def _parse_docx(self, content: bytes, filename: str) -> str:
         """Extract text from DOCX using python-docx."""
+        docling_md = self._try_docling(filename, content)
+        if docling_md is not None:
+            return docling_md
+
         from docx import Document as DocxDocument
 
         doc = DocxDocument(io.BytesIO(content))
