@@ -143,9 +143,14 @@ services:
 
   docling:
     container_name: training-docling
-    image: quay.io/docling-project/docling-serve-cpu:latest
+    # 内置自建设服务（替代 quay.io/docling-serve 官方镜像），由 project 自托管构建
+    build:
+      context: .
+      dockerfile: service-images.Dockerfile
+      target: docling-runtime
     environment:
-      - DOCLING_SERVE_ENABLE_UI=true
+      # 模型权重缓存目录（volume 持久化，避免每次重启重新下载）
+      - HF_HOME=/opt/app-root/src/.cache/huggingface
     ports:
       - "5001:5001"
     volumes:
