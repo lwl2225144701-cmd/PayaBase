@@ -156,6 +156,11 @@ services:
     volumes:
       # 模型缓存（首次启动下载 layout/tableformer 模型，持久化避免重复下载）
       - docling_models:/opt/app-root/src/.cache
+    # 绕过宿主 Clash fake-ip DNS 毒化：首次转换需从 HuggingFace 下载模型，
+    # 用真实 DNS 解析后直连出网（与 celery-worker 同策略）
+    dns:
+      - 223.5.5.5
+      - 8.8.8.8
     healthcheck:
       # 镜像内无 curl，用 python 探测；首次启动需下载模型，重试次数给足
       test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://localhost:5001/v1/health', timeout=5)\""]
