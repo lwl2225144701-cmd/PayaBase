@@ -74,7 +74,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 ENV HF_HOME=/opt/app-root/src/.cache/huggingface
 
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --no-cache-dir docling
+    pip install --no-cache-dir docling python-multipart
 
 COPY docling-service/main.py /app/main.py
 
