@@ -304,7 +304,8 @@ export default function ChatPage({
     );
   };
 
-  const renderCitationTitle = (citation: Record<string, any>) => {
+  const renderCitationTitle = (citation: any) => {
+    if (!citation || typeof citation !== "object") return "来源文档";
     return (
       citation.document_title ||
       citation.title ||
@@ -318,8 +319,10 @@ export default function ChatPage({
   };
 
   const renderCitations = (citations?: Array<Record<string, any>>) => {
-    if (!citations?.length) return null;
-    const normalized = citations.slice(0, 6);
+    if (!Array.isArray(citations) || citations.length === 0) return null;
+    const normalized = citations
+      .filter((c) => c && typeof c === "object")
+      .slice(0, 6);
     return (
       <div className="mt-3 rounded-md border border-border/70 bg-background/60 p-3">
         <div className="mb-2 text-xs font-medium text-muted-foreground">参考来源</div>
