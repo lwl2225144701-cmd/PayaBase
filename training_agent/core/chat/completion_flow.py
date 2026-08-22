@@ -20,6 +20,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from core.chat.citation_audit import audit_citations
 from core.chat.conversation_service import save_assistant_message
 
 
@@ -65,6 +66,12 @@ async def complete_chat_response(
     latency_ms = int((time.time() - request.started_at) * 1000)
     request.timings["total_ms"] = latency_ms
 
+    # === 引用后校验: 扫描回答文本中的 [Sn] 标记与声明 citations 对齐 ===
+    # 过滤未引用的 citations + 检出幻觉编号 + 写入 timings 供前端展示。
+    citation_audit = audit_citations(request.content, request.citations)
+    request.timings["citation_audit"] = citation_audit.to_dict()
+    request.timings["answer_grounded"] = citation_audit.grounded
+
     agent_context = {
         "run_id": request.agent_run_id,
         "run_db_id": request.agent_run_db_id,
@@ -80,6 +87,8 @@ async def complete_chat_response(
         "chunks_count": request.chunks_count,
         "citations_count": len(request.citations),
         "timings": request.timings,
+        "citation_audit": citation_audit.to_dict(),
+        "answer_grounded": citation_audit.grounded,
     }
 
     context = {

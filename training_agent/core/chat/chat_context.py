@@ -17,16 +17,31 @@ def build_context_from_chunks(chunks_data: list[dict], limit: int = 5) -> str:
 
     后续若需把"组数"也变成配置项, 可在 config.py 新增 context_max_groups 字段,
     并将下方 20 改为读 settings.context_max_groups; 当前为最小侵入式改动。
+
+    输出格式: 每块以 marker 编号开头(默认 [Sn],与 prompt 中引用铁律一致),
+    紧随文档标题与首个子 chunk id,方便 LLM 在回答中按 [Sn] 反查。
     """
     context_parts = []
     has_context = any("context_content" in c for c in chunks_data)
     per_chunk = settings.context_max_chars_per_result if has_context else 700
     eff_limit = 20 if has_context else limit
-    for i, chunk in enumerate(chunks_data[:eff_limit], 1):
+    for idx, chunk in enumerate(chunks_data[:eff_limit], 1):
         content_text = chunk.get("context_content") or chunk["content"]
         content_text = content_text[:per_chunk]
+        # marker 由 rag_flow 注入,缺失时降级为 [Sn] 顺序号
+        marker = chunk.get("marker") or f"S{idx}"
         source = chunk.get("source", "未知来源")
-        context_parts.append(f"【{i}】[{source}]\n{content_text}")
+        # 引用锚点: 组模式(Phase 4)展示组内首个子 chunk; 单块模式展示自身
+        first_chunk_id = ""
+        if has_context:
+            ids = chunk.get("chunk_ids") or []
+            if ids:
+                first_chunk_id = f" · chunk:{ids[0][:8]}"
+        elif chunk.get("chunk_id"):
+            first_chunk_id = f" · chunk:{chunk['chunk_id'][:8]}"
+        context_parts.append(
+            f"[{marker}]《{source}》{first_chunk_id}\n{content_text}"
+        )
     return "\n\n".join(context_parts)
 
 

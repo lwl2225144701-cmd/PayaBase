@@ -16,6 +16,7 @@ import {
 } from "@/lib/llm-models";
 import { ArtifactProgressCard } from "./artifact-progress-card";
 import { Copy, Send, Share2, Star, ChevronDown } from "lucide-react";
+import Link from "next/link";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 
 interface ArtifactInfo {
@@ -44,6 +45,9 @@ interface ChatMessage {
     chunks_count?: number;
     citations_count?: number;
     timings?: Record<string, any>;
+    // Phase 2: 引用后校验结果 (completion_flow 注入)
+    citation_audit?: Record<string, any>;
+    answer_grounded?: boolean;
   };
 }
 
@@ -318,41 +322,109 @@ export default function ChatPage({
     );
   };
 
-  const renderCitations = (citations?: Array<Record<string, any>>) => {
+  const renderCitations = (
+    citations?: Array<Record<string, any>>,
+    citationAudit?: Record<string, any> | null,
+  ) => {
     if (!Array.isArray(citations) || citations.length === 0) return null;
+
+    // 后校验结果: 未引用的 citations 与可信度徽标颜色
+    const unusedSet = new Set<string>();
+    if (citationAudit && Array.isArray(citationAudit.unused_markers)) {
+      for (const m of citationAudit.unused_markers) unusedSet.add(m);
+    }
+    const grounded =
+      citationAudit && typeof citationAudit.grounded === "boolean"
+        ? citationAudit.grounded
+        : null;
+
     const normalized = citations
       .filter((c) => c && typeof c === "object")
       .slice(0, 6);
+
+    // 可信度徽标: grounded=true 绿; partial(声明但未全部引用)黄; 无声明 红
+    const badge = (() => {
+      if (grounded === true) {
+        return {
+          label: "可核验",
+          cls: "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800/50 dark:bg-emerald-950/40 dark:text-emerald-400",
+        };
+      }
+      if (grounded === false) {
+        return {
+          label: "无引用",
+          cls: "border-red-300 bg-red-50 text-red-700 dark:border-red-800/50 dark:bg-red-950/40 dark:text-red-400",
+        };
+      }
+      return {
+        label: "部分引用",
+        cls: "border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-400",
+      };
+    })();
+
     return (
       <div className="mt-3 rounded-md border border-border/70 bg-background/60 p-3">
-        <div className="mb-2 text-xs font-medium text-muted-foreground">参考来源</div>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">参考来源</span>
+          <span
+            className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}
+            title="基于后校验:grounded = 全部声明标记均被引用且无幻觉"
+          >
+            {badge.label}
+          </span>
+        </div>
         <div className="space-y-1.5">
-          {normalized.map((citation, index) => (
-            <div
-              key={index}
-              className="flex items-center justify-between gap-3 rounded-md border border-border/40 bg-background/70 px-3 py-2 text-xs shadow-sm"
-              title={JSON.stringify(citation)}
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="font-medium text-primary">[{index + 1}]</span>
-                <span className="truncate font-medium text-foreground">
-                  {renderCitationTitle(citation)}
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
-                {citation.chunk_id && (
-                  <span className="font-mono truncate">chunk: {citation.chunk_id.slice(0, 8)}</span>
+          {normalized.map((citation, index) => {
+            // marker 优先用后端声明的 [Sn],缺失时降级为顺序编号
+            const marker = citation.marker || `S${index + 1}`;
+            const unused = unusedSet.has(marker);
+            // 深链: 跳到文档分块详情,带 chunk query 用于第 3 批的"自动选中"功能
+            const href =
+              currentKBId && citation.document_id && citation.chunk_id
+                ? `/knowledge/${currentKBId}/document/${citation.document_id}/chunks?chunk=${encodeURIComponent(citation.chunk_id)}`
+                : null;
+            const inner = (
+              <>
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className={`font-medium ${unused ? "text-muted-foreground line-through" : "text-primary"}`}>[{marker}]</span>
+                  <span className="truncate font-medium text-foreground">
+                    {renderCitationTitle(citation)}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
+                  {citation.chunk_id && (
+                    <span className="font-mono truncate">chunk: {citation.chunk_id.slice(0, 8)}</span>
+                  )}
+                  {typeof citation.score === "number" && (
+                    citation.score_type === "rerank" ? (
+                      <span className="font-medium text-foreground">相关度 {(citation.score * 100).toFixed(1)}%</span>
+                    ) : (
+                      <span title="RRF 融合分仅用于排序，不代表相关度">RRF: {citation.score.toFixed(4)}</span>
+                    )
+                  )}
+                </div>
+              </>
+            );
+            const cardCls =
+              "flex items-center justify-between gap-3 rounded-md border border-border/40 bg-background/70 px-3 py-2 text-xs shadow-sm transition-colors hover:border-primary/30";
+            return (
+              <div
+                key={citation.chunk_id || marker || index}
+                className={cardCls}
+                title={JSON.stringify(citation)}
+              >
+                {href ? (
+                  <Link href={href} className="flex w-full items-center justify-between gap-3">
+                    {inner}
+                  </Link>
+                ) : (
+                  <div className="flex w-full items-center justify-between gap-3">
+                    {inner}
+                  </div>
                 )}
-                {typeof citation.score === "number" && (
-                  citation.score_type === "rerank" ? (
-                    <span className="font-medium text-foreground">相关度 {(citation.score * 100).toFixed(1)}%</span>
-                  ) : (
-                    <span title="RRF 融合分仅用于排序，不代表相关度">RRF: {citation.score.toFixed(4)}</span>
-                  )
-                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     );
@@ -677,7 +749,10 @@ export default function ChatPage({
 msg.content || (msg.artifacts && msg.artifacts.length > 0) ? (
                         <>
                           {msg.content && <MarkdownRenderer content={msg.content} />}
-                          {renderCitations(msg.citations || (msg.agent?.citations as any))}
+                          {renderCitations(
+                              msg.citations || (msg.agent?.citations as any),
+                              (msg.agent?.citation_audit as Record<string, any>) || null,
+                            )}
                           {!loading && renderFollowups(msg)}
                           {msg.role === "assistant" && <RetrievalProcessCard agent={msg.agent} />}
                           {msg.artifacts?.map((a, j) => (

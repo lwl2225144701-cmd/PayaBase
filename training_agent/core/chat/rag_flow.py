@@ -103,25 +103,33 @@ async def retrieve_chat_context(
         # Phase 4: LLM 上下文使用「去重后的 context groups」(避免重复父块正文);
         # 引用始终定位到真正命中的子 chunk。
         # 关闭 context_expansion_enabled 时退化为第三阶段逐子块行为(完全一致)。
+        # 引用 marker [Sn] 与 chunks_data 序号一一对应,后校验可据此过滤未引用条目。
         if settings.context_expansion_enabled:
             groups = assemble_context_groups(retrieved)
-            for g in groups:
+            for idx, g in enumerate(groups, 1):
                 result.chunks_data.append({
                     "content": g.context_content,
                     "context_content": g.context_content,
                     "source": g.document_title or "未知来源",
                     "chunk_type": "parent_context" if g.parent_context_id else "paragraph",
                     "context_group_id": g.group_id,
+                    "marker": f"S{idx}",
+                    # 引用深链需要的字段: 组内全部子 chunk_ids + 主 document_id
+                    "chunk_ids": list(g.child_chunk_ids),
+                    "document_id": g.document_id,
                 })
         else:
-            for c in retrieved:
+            for idx, c in enumerate(retrieved, 1):
                 result.chunks_data.append({
                     "content": c.content,
                     "source": c.metadata.get("source") or f"知识库-{c.document_title}",
                     "chunk_type": c.metadata.get("chunk_strategy", "paragraph"),
+                    "marker": f"S{idx}",
+                    "chunk_id": c.chunk_id,
+                    "document_id": c.document_id,
                 })
 
-        for c in retrieved:
+        for idx, c in enumerate(retrieved, 1):
             result.citations.append({
                 "chunk_id": c.chunk_id,
                 "document_id": c.document_id,
@@ -132,6 +140,8 @@ async def retrieve_chat_context(
                 "context_group_id": c.context_group_id,
                 "context_source": c.context_source,
                 "parent_context_id": c.parent_context_id,
+                # marker 与 prompt 中的 [Sn] 一一对应,前端可据此渲染 [S1] 等角标
+                "marker": f"S{idx}",
             })
     except Exception as e:
         logger.warning(f"[Timing] RAG检索失败: {e}")
