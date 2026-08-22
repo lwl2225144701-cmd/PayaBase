@@ -7,7 +7,6 @@ from pydantic import BaseModel, Field
 
 from api.deps import CurrentUser, DBSession
 from api.schemas.common import Response
-from core.embedding.client import EmbeddingClient
 from core.exceptions import ValidationException
 from core.permissions import require_visible_kb
 from core.rag.retriever import Retriever
@@ -36,7 +35,7 @@ async def retrieval_test(
 
     注意:
     1. 不改 chat_pipeline, 不影响正式聊天 RAG 链路
-    2. 不改 Retriever.similarity_search 内部逻辑
+    2. 调用 Retriever.search() 与 rag_flow.py 线上链路一致 (含查询时 HyDE)
     3. 不落库, 不接 LLM 生成回答
     """
     # 权限: 知识库可见性校验 (只读权限即可)
@@ -46,9 +45,13 @@ async def retrieval_test(
         raise ValidationException("query 不能为空")
 
     overall_t0 = time.time()
+    trace_id = uuid.uuid4().hex[:12]
     timings: dict[str, object] = {
+        "trace_id": trace_id,
         "embedding_ms": 0,
         "retrieval_ms": 0,
+        "hyde_ms": 0,
+        "hyde_status": "skipped",
         "vector_sql_ms": 0,
         "bm25_ms": 0,
         "rrf_ms": 0,
@@ -56,36 +59,44 @@ async def retrieval_test(
         "retrieval_total_ms": 0,
         "rerank_decision": "off",
         "rerank_reason": "not_evaluated",
+        # Phase 4 上下文扩展观测
+        "context_expand_ms": 0,
+        "context_group_count_after_merge": 0,
+        "parent_context_hit_count": 0,
+        "adjacent_chunk_count": 0,
+        "context_duplicate_removed_count": 0,
+        "context_truncated_count": 0,
+        "context_total_chars": 0,
     }
 
-    # 1. 向量化
-    try:
-        t0 = time.time()
-        embedding = EmbeddingClient()
-        query_vector = await embedding.embed_single(body.query.strip())
-        timings["embedding_ms"] = int((time.time() - t0) * 1000)
-    except Exception as exc:
-        logger.exception(f"[RetrievalTest] Embedding failed: kb_id={kb_id}")
-        raise ValidationException(f"向量化失败: {str(exc)}")
-
-    # 2. 检索
+    # 1. 检索 (走 search(): 与 rag_flow.py 线上链路一致, 包含查询时 HyDE)
+    #    Retriever.search() 内部负责向量化 + (可选)HyDE + 混合检索 + 重排 + 上下文扩展,
+    #    不再在前置单独向量化,避免双重 embedding 调用且确保测试台与线上完全对齐。
     try:
         t0 = time.time()
         retriever = Retriever(db)
-        results, retrieval_timings = await retriever.similarity_search(
-            query_vector,
-            str(kb.id),
+        search_result = await retriever.search(
+            query_text=body.query.strip(),
+            kb_id=str(kb.id),
             top_k=body.top_k,
             threshold=body.threshold,
-            query_text=body.query.strip(),
+            use_hyde=True,  # 与 rag_flow.search 默认保持一致
             use_rerank=body.use_rerank,
             return_timings=True,
         )
         timings["retrieval_ms"] = int((time.time() - t0) * 1000)
 
-        # 合并 Retriever 返回的 timings (Retriever 内部叫 retrieval_total_ms 等)
+        if isinstance(search_result, tuple):
+            results, retrieval_timings = search_result
+        else:
+            results, retrieval_timings = search_result, {}
+
+        # 合并 Retriever 返回的 timings
         if isinstance(retrieval_timings, dict):
             for key in (
+                "embedding_ms",
+                "hyde_ms",
+                "hyde_status",
                 "vector_sql_ms",
                 "bm25_ms",
                 "rrf_ms",
@@ -93,14 +104,21 @@ async def retrieval_test(
                 "retrieval_total_ms",
                 "rerank_decision",
                 "rerank_reason",
+                "context_expand_ms",
+                "context_group_count_after_merge",
+                "parent_context_hit_count",
+                "adjacent_chunk_count",
+                "context_duplicate_removed_count",
+                "context_truncated_count",
+                "context_total_chars",
             ):
                 if key in retrieval_timings:
                     timings[key] = retrieval_timings[key]
     except Exception as exc:
-        logger.exception(f"[RetrievalTest] similarity_search failed: kb_id={kb_id}")
+        logger.exception(f"[RetrievalTest] search failed: kb_id={kb_id} trace_id={trace_id}")
         raise ValidationException(f"检索失败: {str(exc)}")
 
-    # 3. 构造 items
+    # 2. 构造 items
     items = []
     for idx, chunk in enumerate(results, start=1):
         items.append({
@@ -140,12 +158,12 @@ async def retrieval_test(
         })
 
     total_ms = int((time.time() - overall_t0) * 1000)
-    timings["retrieval_ms"] = timings.get("retrieval_ms", 0)
     timings["total_ms"] = total_ms
 
     return Response(data={
         "query": body.query.strip(),
+        "kb_id": str(kb.id),
         "items": items,
-        "trace_id": timings.get("trace_id"),
+        "trace_id": trace_id,
         "timings": timings,
     })
