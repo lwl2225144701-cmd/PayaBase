@@ -78,7 +78,7 @@ async def retrieve_chat_context(
         retriever = Retriever(db)
         retrieved, retrieval_timings = await retriever.search(
             request.query, str(request.active_kb_id),
-            top_k=5, threshold=0.2,
+            top_k=8, threshold=0.2,
             use_rerank=True,
             return_timings=True,
         )

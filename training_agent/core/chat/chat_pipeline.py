@@ -91,6 +91,45 @@ def _should_use_autonomous_tool_mode(
     return False
 
 
+def _should_trigger_agentic(
+    citations: list[dict],
+    *,
+    min_results: int,
+    min_top_score: float,
+    min_distinct_docs: int,
+) -> tuple[bool, str]:
+    """判定首轮检索结果是否触发 Agentic RAG 迭代循环。
+
+    返回 (是否触发, 触发原因)。三条规则命中任一即触发:
+      - no_results   : 完全没召回(len(citations) < min_results)
+      - low_top_score: rerank 最高分过低(max(score) < min_top_score)
+      - single_source: 证据单一(distinct document_id 数 < min_distinct_docs)
+
+    min_results < 1 视为 1(防配置错误); 非 dict/缺字段的 citation 自动跳过。
+    """
+    threshold_results = max(1, min_results)
+    if len(citations) < threshold_results:
+        return True, "no_results"
+
+    scores: list[float] = []
+    doc_ids: set[str] = set()
+    for c in citations:
+        if not isinstance(c, dict):
+            continue
+        s = c.get("score")
+        if isinstance(s, (int, float)):
+            scores.append(float(s))
+        did = c.get("document_id")
+        if did is not None:
+            doc_ids.add(str(did))
+
+    if scores and max(scores) < min_top_score:
+        return True, "low_top_score"
+    if min_distinct_docs >= 1 and len(doc_ids) < min_distinct_docs:
+        return True, "single_source"
+    return False, "sufficient"
+
+
 async def handle_chat(
     conversation_id: str,
     message: str,
@@ -260,33 +299,57 @@ async def handle_chat(
             # 同步本地变量,避免后面再回读
             chunks_data = state.chunks_data
 
-            # === Agentic RAG 迭代自检索（灰度开关，默认关闭）===
-            # 开启后仅对 agentic_rag_routes 中的 route 生效：在首轮检索基础上
+            # === Agentic RAG 迭代自检索（前置门控，默认开启）===
+            # 仅对 agentic_rag_routes 中的 route 生效：在首轮检索基础上
             # 让模型自评相关性，不足则改写查询/补检，直到足够或达最大轮次。
-            # 默认关闭 → 完全不影响现有单步检索链路。
+            # 前置门控：只有命中以下任意一条才进入循环，避免对「本来就答得好」
+            # 的问句额外加一次非流式 LLM 往返（首 token 最坏 +20s）：
+            #   1. 完全没召回 (len(citations) < min_results)
+            #   2. rerank 最高分低于阈值 (max(score) < min_top_score)
+            #   3. 证据单一 (distinct document_id 数 < min_distinct_docs)
+            # 走 agentic 时建议配合 agentic_rag_disable_hyde=True 关闭 HyDE,
+            # 见 config.py 注释。
             if getattr(settings, "agentic_rag_enabled", False) and route_decision.route in getattr(
                 settings, "agentic_rag_routes", ["rag_qa"]
             ):
-                from core.application.agent.agentic_retrieval import run_agentic_retrieval
-
-                _new_chunks, _new_cits, _eval_log = await run_agentic_retrieval(
-                    db=db,
-                    query=message,
-                    active_kb_id=state.active_kb_id,
-                    route=route_decision.route,
-                    initial_result=rag_result,
-                    timings=timings,
-                    max_rounds=getattr(settings, "agentic_rag_max_rounds", 3),
-                    eval_timeout=getattr(settings, "agentic_rag_eval_timeout", 20.0),
-                    rewrite_timeout=getattr(settings, "agentic_rag_rewrite_timeout", 20.0),
-                    budget_remaining=getattr(agent_run_state, "budget_remaining", 5)
-                    if agent_run_state
-                    else 5,
+                _agentic_trigger, _trigger_reason = _should_trigger_agentic(
+                    rag_result.citations,
+                    min_results=getattr(settings, "agentic_rag_trigger_min_results", 1),
+                    min_top_score=getattr(settings, "agentic_rag_trigger_min_top_score", 0.45),
+                    min_distinct_docs=getattr(settings, "agentic_rag_trigger_min_distinct_docs", 2),
                 )
-                state.chunks_data = _new_chunks
-                state.citations = _new_cits
-                timings["agentic_rag_eval_log"] = _eval_log
-                chunks_data = state.chunks_data
+                if _agentic_trigger:
+                    logger.info(
+                        f"[AgenticRAG] 触发门控, reason={_trigger_reason}, "
+                        f"citations={len(rag_result.citations)}"
+                    )
+                    timings["agentic_rag_trigger_reason"] = _trigger_reason
+                    from core.application.agent.agentic_retrieval import run_agentic_retrieval
+
+                    _new_chunks, _new_cits, _eval_log = await run_agentic_retrieval(
+                        db=db,
+                        query=message,
+                        active_kb_id=state.active_kb_id,
+                        route=route_decision.route,
+                        initial_result=rag_result,
+                        timings=timings,
+                        max_rounds=getattr(settings, "agentic_rag_max_rounds", 2),
+                        eval_timeout=getattr(settings, "agentic_rag_eval_timeout", 20.0),
+                        rewrite_timeout=getattr(settings, "agentic_rag_rewrite_timeout", 20.0),
+                        budget_remaining=getattr(agent_run_state, "budget_remaining", 5)
+                        if agent_run_state
+                        else 5,
+                    )
+                    state.chunks_data = _new_chunks
+                    state.citations = _new_cits
+                    timings["agentic_rag_eval_log"] = _eval_log
+                    chunks_data = state.chunks_data
+                else:
+                    logger.info(
+                        f"[AgenticRAG] 未触发门控, 首轮结果足够: "
+                        f"citations={len(rag_result.citations)}"
+                    )
+                    timings["agentic_rag_trigger_reason"] = "skip_sufficient"
                 logger.info(
                     "[agentic-rag] 增强后 chunks=%d sufficient=%s rounds=%s",
                     len(chunks_data),

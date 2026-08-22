@@ -158,13 +158,22 @@ class Settings(BaseSettings):
 
     # Agentic RAG（迭代自检索）：模型检索后自评相关性，不足则改写查询/补检，
     # 直到上下文足够或达最大轮次（实现「搜不到继续搜」）。
-    # 灰度开关：默认关闭，开启后仅对 agentic_rag_routes 中的 route 生效，
-    # 不影响现有单步检索链路（保守预算：≤3 轮、单问 LLM 调用可控）。
-    agentic_rag_enabled: bool = False
-    agentic_rag_max_rounds: int = 3
+    # 默认开启（Phase 1 起全量放量），仅对 agentic_rag_routes 中的 route 生效；
+    # 前置门控见 chat_pipeline.py:零召回 / rerank 最高分过低 / 证据单一三类触发条件,
+    # 命中任意一条才进入迭代循环,避免对「本来就答得好」的问句额外加 LLM 往返。
+    # 预算: max_rounds=2 (首轮 + 最多 1 轮改写补检) + 单轮 eval/rewrite 用 llm_classify 轻模型,
+    # 配合 HyDE 关停(见下方 hyde_off_when_agentic) 控制成本。
+    agentic_rag_enabled: bool = True
+    agentic_rag_max_rounds: int = 2
     agentic_rag_eval_timeout: float = 20.0
     agentic_rag_rewrite_timeout: float = 20.0
     agentic_rag_routes: list[str] = ["rag_qa"]
+    # 触发门控阈值: 满足任一条件即进入 agentic 循环
+    agentic_rag_trigger_min_results: int = 1          # 完全没召回
+    agentic_rag_trigger_min_top_score: float = 0.45   # rerank 最高分过低
+    agentic_rag_trigger_min_distinct_docs: int = 2    # 证据单一(全来自同一文档)
+    # 走 agentic 时关掉 HyDE,避免重复 LLM 调用拖慢首 token
+    agentic_rag_disable_hyde: bool = True
 
     # Phase 4: 父子块上下文 + 相邻 Chunk 扩展
     context_expansion_enabled: bool = True
@@ -174,8 +183,8 @@ class Settings(BaseSettings):
     context_parent_max_tokens: int = 1800
     context_parent_min_children: int = 4
     context_parent_max_children: int = 8
-    context_max_chars_per_result: int = 6000
-    context_total_max_chars: int = 24000
+    context_max_chars_per_result: int = 40000
+    context_total_max_chars: int = 120000
     context_version: str = "v1"
 
     # Agent
