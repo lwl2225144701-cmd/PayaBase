@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -1081,6 +1081,20 @@ function DocumentsTabContent(props: DocumentsTabProps) {
 }
 
 // ====== Pipeline Panel (MVP) ======
+// 滚动时给容器标 data-scrolling="true", 停止 1s 后清除;
+// 配合 globals.css 的 .scrollbar-auto-hide 实现滚动条静止隐藏、滚动时显示
+function useAutoHideScrollbar() {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  return useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    el.dataset.scrolling = "true";
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      el.dataset.scrolling = "false";
+    }, 1000);
+  }, []);
+}
+
 function PipelinePanel({
   kbId,
   kb,
@@ -1102,6 +1116,7 @@ function PipelinePanel({
     );
     return indexingCount > 0 || hasIndexingItems ? 3000 : false;
   };
+  const onScrollBar = useAutoHideScrollbar();
 
   const allQuery = useDocumentsPage(
     kbId,
@@ -1161,7 +1176,10 @@ function PipelinePanel({
   // 空状态: 没有任何文档, 引导去文档 tab 上传
   if (totalDocs === 0) {
     return (
-      <div className="h-full overflow-y-auto px-6 py-5">
+      <div
+        className="scrollbar-auto-hide h-full overflow-y-auto px-6 py-5"
+        onScroll={onScrollBar}
+      >
         <div className="mb-5">
           <h1 className="text-lg font-semibold">索引流水线</h1>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -1200,7 +1218,10 @@ function PipelinePanel({
   ];
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-5">
+    <div
+      className="scrollbar-auto-hide h-full overflow-y-auto px-6 py-5"
+      onScroll={onScrollBar}
+    >
       {/* 标题 */}
       <div className="mb-5">
         <h1 className="text-lg font-semibold">索引流水线</h1>
