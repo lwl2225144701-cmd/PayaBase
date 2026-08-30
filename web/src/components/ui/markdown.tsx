@@ -111,7 +111,7 @@ function CodeBlock({ className, children }: { className?: string; children: Reac
 
 export function MarkdownRenderer({ content, className }: MarkdownProps) {
   return (
-    <div className={className}>
+    <div className={`min-w-0 break-words [overflow-wrap:anywhere] ${className ?? ""}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeHighlight]}

@@ -279,7 +279,7 @@ export function DocumentChunkDetail({ kbId, documentId, listParams }: DocumentCh
           ) : (
             <>
               <DocumentSummaryCard document={document} isLoading={docLoading} />
-              <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[1.6fr_1fr]">
+              <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[1.6fr_1fr] [&>*]:min-w-0">
                 <DocumentPreview
                   content={content}
                   selectedChunk={selectedChunk}

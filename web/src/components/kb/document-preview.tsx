@@ -159,7 +159,7 @@ export function DocumentPreview({
       {chunk.section_title && (
         <h2 className="mb-3 text-base font-semibold text-foreground">{chunk.section_title}</h2>
       )}
-      <div className="whitespace-pre-wrap rounded-md border border-blue-400/40 bg-blue-50/40 p-4 text-foreground dark:border-blue-500/30 dark:bg-blue-900/15">
+      <div className="whitespace-pre-wrap break-words rounded-md border border-blue-400/40 bg-blue-50/40 p-4 text-foreground [overflow-wrap:anywhere] dark:border-blue-500/30 dark:bg-blue-900/15">
         {chunk.content}
       </div>
       <div className="mt-3 text-xs text-muted-foreground">
@@ -171,7 +171,7 @@ export function DocumentPreview({
 
   const renderFullView = () => (
     <div
-      className="p-4 text-sm leading-7"
+      className="min-w-0 p-4 text-sm leading-7"
       ref={scrollRef}
       onClick={(e) => {
         if (!onSelectBlock) return;
@@ -224,7 +224,7 @@ export function DocumentPreview({
   const showChunkView = !showFull && !!selectedChunk;
 
   return (
-    <Card className="flex h-full flex-col overflow-hidden border-border/60 bg-background/80 shadow-sm">
+    <Card className="flex h-full min-w-0 flex-col overflow-hidden border-border/60 bg-background/80 shadow-sm">
       <CardHeader className="shrink-0 border-b px-4 py-3">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">

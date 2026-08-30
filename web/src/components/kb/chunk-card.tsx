@@ -124,7 +124,7 @@ export function ChunkCard({ chunk, index, isSelected, onSelect, kbId }: ChunkCar
         </span>
       </div>
 
-      <div className="mt-3 text-sm leading-6 text-foreground">{displayContent}</div>
+      <div className="mt-3 break-words text-sm leading-6 text-foreground [overflow-wrap:anywhere]">{displayContent}</div>
 
       {needsExpand && (
         <div className="mt-2">
