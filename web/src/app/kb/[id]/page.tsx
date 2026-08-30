@@ -1161,7 +1161,7 @@ function PipelinePanel({
   // 空状态: 没有任何文档, 引导去文档 tab 上传
   if (totalDocs === 0) {
     return (
-      <div className="px-6 py-5">
+      <div className="h-full overflow-y-auto px-6 py-5">
         <div className="mb-5">
           <h1 className="text-lg font-semibold">索引流水线</h1>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -1200,7 +1200,7 @@ function PipelinePanel({
   ];
 
   return (
-    <div className="px-6 py-5">
+    <div className="h-full overflow-y-auto px-6 py-5">
       {/* 标题 */}
       <div className="mb-5">
         <h1 className="text-lg font-semibold">索引流水线</h1>
