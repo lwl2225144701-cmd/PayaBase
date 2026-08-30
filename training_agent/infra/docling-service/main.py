@@ -133,6 +133,27 @@ def _export_markdown(result, image_export_mode: str) -> str:
         return result.document.export_to_markdown()
 
 
+def _extract_error(result) -> str:
+    """从 docling 转换结果中提取具体错误信息。
+
+    docling 2.123+ 的 ConversionResult 无 error_message 属性，真实错误在
+    ``errors``（List[Tuple[name, Exception]]）中；旧版/其他形态兜底取
+    ``error`` 字段，避免把失败原因吞成 "unknown"。
+    """
+    raw = getattr(result, "errors", None)
+    if raw:
+        items = raw if isinstance(raw, (list, tuple)) else [raw]
+        parts = []
+        for item in items:
+            if isinstance(item, (tuple, list)) and len(item) >= 2:
+                parts.append(f"{item[0]}: {item[1]}")
+            else:
+                parts.append(str(item))
+        if parts:
+            return "; ".join(parts)
+    return getattr(result, "error", None) or "unknown"
+
+
 def _convert_bytes(filename: str, content: bytes, options: dict | None = None) -> str:
     """用 docling 把单个文件的字节解析为 Markdown 文本。"""
     options = options or {}
@@ -149,9 +170,7 @@ def _convert_bytes(filename: str, content: bytes, options: dict | None = None) -
     result = converter.convert(source)
     status = getattr(result, "status", "success")
     if status != "success":
-        raise RuntimeError(
-            f"docling 转换失败: {getattr(result, 'error_message', 'unknown')}"
-        )
+        raise RuntimeError(f"docling 转换失败: {_extract_error(result)}")
     return _export_markdown(result, image_mode)
 
 
