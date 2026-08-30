@@ -102,21 +102,34 @@ def _export_markdown(result, image_export_mode: str) -> str:
     回退默认导出（等价 placeholder），保证服务不 500。
     """
     try:
-        from docling.datamodel.base_models import ImageExportMode
+        # 新版 docling（2.123+）：ImageRefMode 在 docling_core.types.doc
+        try:
+            from docling_core.types.doc import ImageRefMode as _ImageRefMode
 
-        mode_map = {
-            "placeholder": ImageExportMode.PLACEHOLDER,
-            "embedded": ImageExportMode.EMBEDDED,
-            "referenced": ImageExportMode.REFERENCED,
-        }
-        mode = mode_map.get(image_export_mode, ImageExportMode.PLACEHOLDER)
+            mode_map = {
+                "placeholder": _ImageRefMode.PLACEHOLDER,
+                "embedded": _ImageRefMode.EMBEDDED,
+                "referenced": _ImageRefMode.REFERENCED,
+            }
+            default_mode = _ImageRefMode.PLACEHOLDER
+        except ImportError:
+            # 旧版 docling：ImageExportMode 在 docling.datamodel.base_models
+            from docling.datamodel.base_models import ImageExportMode as _ImageRefMode
+
+            mode_map = {
+                "placeholder": _ImageRefMode.PLACEHOLDER,
+                "embedded": _ImageRefMode.EMBEDDED,
+                "referenced": _ImageRefMode.REFERENCED,
+            }
+            default_mode = _ImageRefMode.PLACEHOLDER
+        mode = mode_map.get(image_export_mode, default_mode)
         return result.document.export_to_markdown(image_mode=mode)
     except TypeError:
         # export_to_markdown 不支持 image_mode 形参（老版本）
         logger.warning("export_to_markdown 不支持 image_mode, 按默认导出")
         return result.document.export_to_markdown()
     except ImportError:
-        logger.warning("ImageExportMode 不可用, 按默认导出")
+        logger.warning("ImageExportMode/ImageRefMode 均不可用, 按默认导出")
         return result.document.export_to_markdown()
 
 

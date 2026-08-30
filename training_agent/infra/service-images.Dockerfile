@@ -18,8 +18,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 
-RUN pip config set global.index-url https://mirrors.aliyun.com/pypi/simple/ && \
-    pip config set global.trusted-host mirrors.aliyun.com && \
+RUN pip config set global.index-url https://mirrors.cloud.tencent.com/pypi/simple/ && \
+    pip config set global.trusted-host mirrors.cloud.tencent.com && \
     pip config set global.timeout 300
 
 RUN --mount=type=cache,target=/root/.cache/pip \
@@ -69,9 +69,12 @@ CMD ["python", "main.py"]
 
 
 # ---- Docling 内置文档解析服务（替代 quay.io/docling-serve 官方镜像）----
-# 基于 python-service-base（不装 torch，docling 用 CPU onnx 推理）。
+# 继承 ml-service-base。注意：pip 解析依赖时默认取最新版，docling 的 torch 约束
+# 是 >=2.2.2,<3.0.0，若不锁定会解析到最新 torch + CUDA13 全家桶（~900MB）导致
+# 缓存失效/重建时重复下载。显式锁住当前最新版本（torch 2.13.0 + docling 2.123.1），
+# 与已构建镜像一致，重建时 pip 判定已满足直接复用，不再重新下载。
 # 模型权重首次启动从 HuggingFace 下载，缓存到 HF_HOME（compose volume 持久化）。
-FROM python-service-base AS docling-runtime
+FROM ml-service-base AS docling-runtime
 
 RUN --mount=type=cache,target=/root/.cache/pip \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -80,7 +83,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 ENV HF_HOME=/opt/app-root/src/.cache/huggingface
 
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --no-cache-dir docling python-multipart
+    pip install --no-cache-dir torch==2.13.0 docling==2.123.1 python-multipart
 
 COPY docling-service/main.py /app/main.py
 
