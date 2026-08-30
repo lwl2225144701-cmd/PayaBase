@@ -8,6 +8,12 @@ ENV PIP_DEFAULT_TIMEOUT=1200
 ENV PIP_RETRIES=12
 ENV PIP_PROGRESS_BAR=off
 
+# 构建容器内 apt 走国内镜像源直连；禁用 Docker 注入的坏转发代理(3128 对 deb 包返回 502)
+RUN (sed -i 's|http://deb.debian.org/debian-security|https://mirrors.aliyun.com/debian-security|g; s|http://deb.debian.org/debian|https://mirrors.aliyun.com/debian|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || true) && \
+    (sed -i 's|http://deb.debian.org/debian-security|https://mirrors.aliyun.com/debian-security|g; s|http://deb.debian.org/debian|https://mirrors.aliyun.com/debian|g' /etc/apt/sources.list 2>/dev/null || true) && \
+    echo 'Acquire::http::Proxy "false";' > /etc/apt/apt.conf.d/99noprox && \
+    echo 'Acquire::https::Proxy "false";' >> /etc/apt/apt.conf.d/99noprox
+
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*

@@ -69,3 +69,7 @@ tmp/
 temp/
 *.bak
 *.tmp
+
+# Model weights (docker bind-mount 目录，约 4GB，不入库)
+# 由 docker-compose.yaml 挂载给 docling / vectord / rerankd 服务
+infra/models/
