@@ -149,6 +149,18 @@ class Settings(BaseSettings):
     index_chunk_overlap: int = 100
     index_enable_image_vision: bool = True
 
+    # Hybrid semantic chunker (2026-08-30 重构, 方案1+4 组合)
+    # 切分策略:
+    #   - auto:   md / docling 解析的文档 → hybrid (按 markdown 标题 + 中文分句)
+    #           其他文档 → cn_sentence (中文分句兜底)
+    #   - hybrid:     强制走 MarkdownHeaderTextSplitter + 中文分句兜底
+    #   - cn_sentence: 强制走中文分句 (jieba + lookbehind 正则)
+    #   - recursive:   维持旧行为 (RecursiveCharacterTextSplitter, 兜底)
+    chunk_strategy: str = "auto"
+    # HybridSemanticSplitter 调优
+    chunk_max_section_chars: int = 4000  # 超过此长度 section 走中文分句兜底
+    chunk_min_section_chars: int = 200   # 短于此长度的 chunk 强制合并到下一 chunk
+
     # HyDE (查询时假设性文档嵌入)
     # 索引期不再逐 chunk 调 LLM;改为查询时对用户 query 生成假设文档再检索,
     # 把 LLM 成本从「每 chunk」降到「每查询」。

@@ -539,11 +539,16 @@ def get_chunk_policy(file_ext: str) -> tuple[int, int, str]:
         return settings.index_image_chunk_size, min(50, settings.index_chunk_overlap), "image_vision"
     if file_ext in WORD_EXTENSIONS:
         return settings.index_word_chunk_size, settings.index_chunk_overlap, "word_structured"
-    return 500, 50, "recursive"
+    return settings.index_md_chunk_size, settings.index_chunk_overlap, "hybrid"
 
 
 def build_chunks_data(documents: list[LCDocument], file_ext: str) -> list[dict]:
-    """Build chunk records with file-type aware chunking metadata."""
+    """Build chunk records with file-type aware chunking metadata.
+
+    切分策略来自 settings.chunk_strategy (默认 auto):
+      - auto:   md / docling → hybrid; 其他 → cn_sentence
+      - hybrid / cn_sentence / recursive: 强制使用对应策略
+    """
     from core.rag.chunker import TextChunker
 
     # Docling 产出为结构化 Markdown，pdf/docx 也走 heading-aware 分块策略
@@ -552,8 +557,18 @@ def build_chunks_data(documents: list[LCDocument], file_ext: str) -> list[dict]:
         effective_type = "md"
 
     chunk_size, chunk_overlap, chunk_type = get_chunk_policy(effective_type)
-    chunker = TextChunker(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
-    chunk_docs = chunker.chunk_documents(documents, file_type=effective_type)
+    # 2026-08-30: TextChunker 内部已支持 strategy 路由, 透传 settings.chunk_strategy
+    chunker = TextChunker(
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+        max_section_chars=settings.chunk_max_section_chars,
+        min_section_chars=settings.chunk_min_section_chars,
+    )
+    chunk_docs = chunker.chunk_documents(
+        documents,
+        file_type=effective_type,
+        chunk_strategy=settings.chunk_strategy,
+    )
 
     chunks_data = []
     for chunk_doc in chunk_docs:
@@ -562,19 +577,19 @@ def build_chunks_data(documents: list[LCDocument], file_ext: str) -> list[dict]:
             continue
 
         metadata = dict(chunk_doc.metadata or {})
-        metadata.update(
-            {
-                "chunk_strategy": chunk_type,
-                "chunk_size": chunk_size,
-                "chunk_overlap": chunk_overlap,
-            }
-        )
+        # 保留 chunker 设置的 chunk_strategy (md_header / cn_sentence / hybrid),
+        # 仅在没有设置时才用 indexing 层的旧策略值兜底
+        if "chunk_strategy" not in metadata:
+            metadata["chunk_strategy"] = chunk_type
+        metadata["chunk_size"] = chunk_size
+        metadata["chunk_overlap"] = chunk_overlap
+        metadata["chunk_strategy_target"] = chunk_type
         chunks_data.append(
             {
                 "content": content,
                 "chunk_id": str(uuid.uuid4()),
                 "token_count": metadata.get("token_count", len(content) // 3),
-                "chunk_type": chunk_type,
+                "chunk_type": metadata.get("chunk_strategy", chunk_type),
                 "meta": metadata,
             }
         )
