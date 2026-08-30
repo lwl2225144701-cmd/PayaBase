@@ -5,6 +5,7 @@ import tempfile
 import uuid
 
 from fastapi import APIRouter, Query, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from api.deps import CurrentUser, DBSession
 from api.schemas.common import Response
