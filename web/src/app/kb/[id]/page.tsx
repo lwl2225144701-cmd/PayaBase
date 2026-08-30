@@ -267,8 +267,17 @@ export default function DocListPage({ params }: { params: { id: string } }) {
       status: statusFilter === "all" ? undefined : statusFilter,
       sort: sortKey,
     },
-    // 文档可能正在索引, 启用 3s 轮询让状态自动刷新
-    { refetchInterval: 3000 }
+    // 仅当存在处理中(indexing/pending)文档时才轮询, 全部 ready 则停止
+    {
+      refetchInterval: (query) => {
+        const data = query.state.data;
+        const indexingCount = data?.counts?.indexing ?? 0;
+        const hasIndexingItems = (data?.items ?? []).some(
+          (d: any) => d.status === "indexing" || d.status === "pending"
+        );
+        return indexingCount > 0 || hasIndexingItems ? 3000 : false;
+      },
+    }
   );
   const docsPage = docsPageQuery.data;
   const docs: any[] = docsPage?.items || [];
@@ -1084,20 +1093,30 @@ function PipelinePanel({
   onGoDocuments: () => void;
 }) {
   // 复用文档分页接口, 分别拉取: 全部 / 失败 / 处理中(含 pending)
+  // 三处仅在存在处理中(indexing/pending)文档时轮询, 全部 ready 则停止
+  const processingOnlyInterval = (query: any): number | false => {
+    const data = query.state.data;
+    const indexingCount = data?.counts?.indexing ?? 0;
+    const hasIndexingItems = (data?.items ?? []).some(
+      (d: any) => d.status === "indexing" || d.status === "pending"
+    );
+    return indexingCount > 0 || hasIndexingItems ? 3000 : false;
+  };
+
   const allQuery = useDocumentsPage(
     kbId,
     { page: 1, pageSize: 50, status: undefined, sort: "created_desc" },
-    { refetchInterval: 3000 }
+    { refetchInterval: processingOnlyInterval }
   );
   const errorQuery = useDocumentsPage(
     kbId,
     { page: 1, pageSize: 20, status: "error", sort: "created_desc" },
-    { refetchInterval: 3000 }
+    { refetchInterval: processingOnlyInterval }
   );
   const processingQuery = useDocumentsPage(
     kbId,
     { page: 1, pageSize: 20, status: "indexing", sort: "created_desc" },
-    { refetchInterval: 3000 }
+    { refetchInterval: processingOnlyInterval }
   );
   const reindexDoc = useReindexDocument();
 

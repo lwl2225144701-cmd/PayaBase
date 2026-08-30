@@ -12,6 +12,7 @@ import base64
 import io
 import json
 import logging
+import os
 import uuid
 import time
 from datetime import datetime
@@ -223,6 +224,16 @@ def parse_image_document(
     ]
 
 
+def _docling_filename(title: str, doc_id: str, file_ext: str) -> str:
+    """构造传给 docling 的文件名。
+
+    title 通常为上传时的原始文件名（已含扩展名，如 a.pdf），
+    直接拼后缀会产生 a.pdf.pdf 双后缀，这里剥掉 title 自带后缀再拼。
+    """
+    base = os.path.splitext(title or doc_id)[0]
+    return f"{base}.{file_ext}"
+
+
 def _try_docling_parse(
     file_data: bytes,
     filename: str,
@@ -261,7 +272,7 @@ def parse_document_to_langchain(
     """Unified parser adapter for the indexing pipeline."""
     if file_ext == "pdf":
         # 优先 Docling（结构化 Markdown，表格/多栏/OCR 更强），失败降级 PDFParser
-        filename = f"{title or doc_id}.pdf"
+        filename = _docling_filename(title, doc_id, file_ext)
         docling_doc = _try_docling_parse(file_data, filename)
         if docling_doc is not None:
             docling_doc.metadata.update(
@@ -293,7 +304,7 @@ def parse_document_to_langchain(
     if file_ext in WORD_EXTENSIONS:
         # docx 优先 Docling（表格原生转 Markdown）；.doc 旧格式仍由 parse_word_document 报错提示
         if file_ext == "docx":
-            filename = f"{title or doc_id}.docx"
+            filename = _docling_filename(title, doc_id, file_ext)
             docling_doc = _try_docling_parse(file_data, filename)
             if docling_doc is not None:
                 docling_doc.metadata.update(

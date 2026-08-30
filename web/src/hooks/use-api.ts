@@ -120,13 +120,13 @@ export function useDocuments(kbId: string, options?: { refetchInterval?: number 
 export function useDocumentsPage(
   kbId: string,
   params: { page: number; pageSize: number; q?: string; status?: string; sort?: string },
-  options?: { refetchInterval?: number }
+  options?: { refetchInterval?: number | false | ((query: any) => number | false | undefined) }
 ) {
   return useQuery({
     queryKey: ["documentsPage", kbId, params],
     queryFn: () => api.getDocumentsPage(kbId, params),
     enabled: !!kbId,
-    refetchInterval: options?.refetchInterval,
+    refetchInterval: options?.refetchInterval as any,
   });
 }
 
