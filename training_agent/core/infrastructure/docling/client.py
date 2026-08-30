@@ -64,12 +64,15 @@ class DoclingClient:
                 return False
         return False
 
-    def parse(self, filename: str, content: bytes) -> str:
+    def parse(self, filename: str, content: bytes, image_export_mode: str = "placeholder") -> str:
         """解析文档为 Markdown 文本。
 
         Args:
             filename: 原始文件名（含扩展名，docling-serve 据此识别格式）
             content: 文件字节
+            image_export_mode: 图片导出模式 —
+                placeholder: <!-- image --> 注释（索引用，chunk 无图片噪声）
+                embedded: ![image](data:image/png;base64,...) 内嵌 base64（预览用）
 
         Returns:
             Markdown 文本
@@ -88,7 +91,7 @@ class DoclingClient:
                 resp = httpx.post(
                     url,
                     files={"files": (filename, content)},
-                    data={"options": json.dumps(_PARSE_OPTIONS)},
+                    data={"options": json.dumps(dict(_PARSE_OPTIONS, image_export_mode=image_export_mode))},
                     timeout=self.timeout,
                     trust_env=False,
                 )

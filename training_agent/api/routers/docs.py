@@ -41,8 +41,12 @@ _doc_content_cache = get_redis_client(db=4)
 
 
 def _doc_content_cache_key(doc_id: str, file_hash: str | None) -> str:
-    """缓存 key 带上 file_hash：文档内容变化时 key 自动失效，无需显式清理。"""
-    return f"doc:content:v1:{doc_id}:{file_hash or 'none'}"
+    """缓存 key 带上 file_hash：文档内容变化时 key 自动失效，无需显式清理。
+
+    v2: 预览切换为 embedded 图片导出后升版, 立即失效旧版(placeholder)缓存,
+    避免重建 docling 容器后仍命中无图旧缓存。
+    """
+    return f"doc:content:v2:{doc_id}:{file_hash or 'none'}"
 
 
 def _try_docling_extract(file_data: bytes, file_ext: str, doc_id: str) -> str | None:
@@ -54,8 +58,9 @@ def _try_docling_extract(file_data: bytes, file_ext: str, doc_id: str) -> str | 
     if parser is None:
         return None
     # 文件名带上文档 id 前缀：解析服务日志里能区分是哪份文档（原先统一为 preview.* 无法定位）
+    # 预览走 embedded：图片内嵌 base64 直接渲染给前端；索引侧不传参默认 placeholder，chunk 保持纯文本。
     try:
-        parsed = parser.parse(f"{doc_id[:8]}-preview.{file_ext}", file_data)
+        parsed = parser.parse(f"{doc_id[:8]}-preview.{file_ext}", file_data, image_export_mode="embedded")
     except DocumentParseError as e:
         logger.warning(f"[DocPreview] Docling 提取失败，降级到内置提取: {e}")
         return None

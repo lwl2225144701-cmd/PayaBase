@@ -184,6 +184,16 @@ export function MarkdownRenderer({ content, className }: MarkdownProps) {
             </blockquote>
           ),
           hr: () => <hr className="my-4 border-border" />,
+          img: ({ src, alt }) => (
+            // 文档预览的 docling embedded 图片为 data:image base64 URI；
+            // max-w-full 防止大图撑破布局，lazy 推迟长文内多图解码
+            <img
+              src={src}
+              alt={alt || ''}
+              className="my-2 max-w-full rounded-md border"
+              loading="lazy"
+            />
+          ),
           strong: ({ children }) => (
             <strong className="font-bold">{children}</strong>
           ),

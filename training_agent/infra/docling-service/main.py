@@ -9,10 +9,17 @@ REST 端点：``/v1/convert/file`` 与 ``/v1/health``（同时兼容 ``/v1alpha`
 模型权重首次启动从 HuggingFace 下载，缓存至 ``HF_HOME``（由 compose 的 volume 持久化）。
 
 依赖：docling（pip 安装，CPU onnx 推理，无需 torch）。
+
+options 消费说明（2026-08）：调用方传入的 ``options`` JSON 中，本服务消费
+``image_export_mode``：
+  - ``placeholder``（默认）：``<!-- image -->`` 注释占位 —— 索引链路用，chunk 纯文本；
+  - ``embedded``：``![image](data:image/...;base64,...)`` 内嵌 —— 文档预览用，前端直接渲染。
+其余字段（ocr / table_mode）暂不消费，保持既有转换行为不变。
 """
 from __future__ import annotations
 
 import io
+import json
 import logging
 from typing import List
 
@@ -32,24 +39,93 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-_converter = None
+# 按图片导出模式缓存的 converter（模型权重只加载一次；不同模式独立实例）
+_converters: dict = {}
 
 
-def get_converter():
-    """懒加载 DocumentConverter（模型权重在此首次触发下载）。"""
-    global _converter
-    if _converter is None:
-        from docling.document_converter import DocumentConverter
+def _build_converter(image_export_mode: str):
+    """按 image_export_mode 构建 DocumentConverter。
 
-        logger.info("Initializing DocumentConverter...")
-        _converter = DocumentConverter()
-        logger.info("DocumentConverter ready")
-    return _converter
+    embedded 模式必须在**转换期**生成图片（generate_picture_images），
+    否则 export_to_markdown(image_mode=EMBEDDED) 时无图可嵌。
+    其余模式（placeholder/referenced）用默认 converter，
+    行为与旧版完全一致（不生成图片，输出 <!-- image --> 占位符）。
+    """
+    from docling.document_converter import DocumentConverter
+
+    if image_export_mode != "embedded":
+        return DocumentConverter()
+
+    format_options = {}
+    try:
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions
+        from docling.document_converter import PdfFormatOption
+
+        pdf_opts = PdfPipelineOptions()
+        pdf_opts.generate_picture_images = True
+        format_options[InputFormat.PDF] = PdfFormatOption(pipeline_options=pdf_opts)
+
+        # DOCX 同样开启图片生成；老版本 docling 无该选项时降级（DOCX 回到占位符）
+        try:
+            from docling.datamodel.pipeline_options import WordPipelineOptions
+            from docling.document_converter import WordFormatOption
+
+            word_opts = WordPipelineOptions()
+            word_opts.generate_picture_images = True
+            format_options[InputFormat.DOCX] = WordFormatOption(
+                pipeline_options=word_opts
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("DOCX 图片生成选项不可用, DOCX 预览将退回占位符: %s", e)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("构建 embedded 选项失败, 回退默认 converter: %s", e)
+        return DocumentConverter()
+
+    return DocumentConverter(format_options=format_options)
 
 
-def _convert_bytes(filename: str, content: bytes) -> str:
+def get_converter(image_export_mode: str = "placeholder"):
+    """懒加载并按模式缓存 DocumentConverter（模型权重在此首次触发下载）。"""
+    key = (image_export_mode or "placeholder").lower()
+    if key not in _converters:
+        logger.info("Initializing DocumentConverter (image_export_mode=%s)...", key)
+        _converters[key] = _build_converter(key)
+        logger.info("DocumentConverter ready (image_export_mode=%s)", key)
+    return _converters[key]
+
+
+def _export_markdown(result, image_export_mode: str) -> str:
+    """按 image_export_mode 导出 Markdown。
+
+    老版本 docling 的 export_to_markdown 无 image_mode 参数（或枚举缺失）时，
+    回退默认导出（等价 placeholder），保证服务不 500。
+    """
+    try:
+        from docling.datamodel.base_models import ImageExportMode
+
+        mode_map = {
+            "placeholder": ImageExportMode.PLACEHOLDER,
+            "embedded": ImageExportMode.EMBEDDED,
+            "referenced": ImageExportMode.REFERENCED,
+        }
+        mode = mode_map.get(image_export_mode, ImageExportMode.PLACEHOLDER)
+        return result.document.export_to_markdown(image_mode=mode)
+    except TypeError:
+        # export_to_markdown 不支持 image_mode 形参（老版本）
+        logger.warning("export_to_markdown 不支持 image_mode, 按默认导出")
+        return result.document.export_to_markdown()
+    except ImportError:
+        logger.warning("ImageExportMode 不可用, 按默认导出")
+        return result.document.export_to_markdown()
+
+
+def _convert_bytes(filename: str, content: bytes, options: dict | None = None) -> str:
     """用 docling 把单个文件的字节解析为 Markdown 文本。"""
-    converter = get_converter()
+    options = options or {}
+    image_mode = (options.get("image_export_mode") or "placeholder").lower()
+
+    converter = get_converter(image_mode)
     try:
         from docling.datamodel.base_models import DocumentStream
 
@@ -63,7 +139,7 @@ def _convert_bytes(filename: str, content: bytes) -> str:
         raise RuntimeError(
             f"docling 转换失败: {getattr(result, 'error_message', 'unknown')}"
         )
-    return result.document.export_to_markdown()
+    return _export_markdown(result, image_mode)
 
 
 @app.get("/v1/health")
@@ -82,19 +158,27 @@ async def convert_file(
 
     响应格式对齐 docling-serve：
     - 单文件: ``{"success": true, "document": {"md_content": "..."}}``
-    - 多文件: ``{"success": true, "results": [{"filename": ..., "document": {"md_content": "..."}}]}``
+    - 多文件: ``{"success": true, "results": [{"filename": ..., "document": {...}}]}``
 
-    ``options``（JSON 字符串）由调用方传入，本服务按 docling 默认转换即可，
-    默认即结构化 Markdown 导出（标题/表格/列表保留），可满足检索切片需求。
+    ``options``（JSON 字符串）由调用方传入，本服务目前消费
+    ``image_export_mode``（placeholder / embedded），其余字段暂不消费。
     """
     if not files:
         raise HTTPException(status_code=400, detail="未提供文件")
+
+    try:
+        opts = json.loads(options) if options else {}
+        if not isinstance(opts, dict):
+            opts = {}
+    except Exception:
+        opts = {}
+        logger.warning("options 非法 JSON, 已忽略: %r", (options or "")[:200])
 
     outputs = []
     try:
         for f in files:
             content = await f.read()
-            md = _convert_bytes(f.filename or "document", content)
+            md = _convert_bytes(f.filename or "document", content, options=opts)
             outputs.append({"filename": f.filename, "document": {"md_content": md}})
     except Exception as e:  # 转换失败 -> 调用方据此降级到内置解析器
         logger.exception("[Docling] 解析失败: %s", e)

@@ -29,13 +29,18 @@ class DoclingDocumentParser:
         """是否配置了 DOCLING_SERVICE_URL。未配置时调用方应直接走内置解析器。"""
         return self._client.enabled
 
-    def parse(self, filename: str, content: bytes) -> ParsedDocument:
+    def parse(self, filename: str, content: bytes, image_export_mode: str = "placeholder") -> ParsedDocument:
         """解析文档为 Markdown。
+
+        Args:
+            filename: 文件名（含扩展名）
+            content: 文件字节
+            image_export_mode: placeholder=纯文本索引, embedded=内嵌 base64 图片(预览用)
 
         Raises:
             DocumentParseError: 服务不可达、非 2xx 或结果为空。
         """
-        md_content = self._client.parse(filename, content)
+        md_content = self._client.parse(filename, content, image_export_mode=image_export_mode)
         return ParsedDocument(
             content=md_content,
             content_format="markdown",

@@ -35,12 +35,15 @@ class DocumentParserPort(Protocol):
         """解析器是否可用（已配置）。不可用时返回 False，不抛异常。"""
         ...
 
-    def parse(self, filename: str, content: bytes) -> ParsedDocument:
+    def parse(self, filename: str, content: bytes, image_export_mode: str = "placeholder") -> ParsedDocument:
         """解析文档为结构化文本。
 
         Args:
             filename: 原始文件名（含扩展名，解析引擎据此识别格式）
             content: 文件字节
+            image_export_mode: 图片导出模式 —
+                placeholder: 纯文本注释占位（索引用，chunk 无图片噪声）
+                embedded: 内嵌 base64 图片（预览用，前端直接渲染）
 
         Returns:
             ParsedDocument
