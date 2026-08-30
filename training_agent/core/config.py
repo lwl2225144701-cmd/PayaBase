@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     docling_service_url: str = ""
     docling_timeout: int = 300  # CPU 解析大文档较慢，给足超时
 
+    # 文档原文（预览用解析结果）缓存 TTL。单次 docling 解析约 25-30 秒，
+    # 不缓存的话每次打开文档详情都要重跑一遍。key 含 file_hash，内容变化自动失效。
+    doc_content_cache_ttl_sec: int = 604800  # 7 天
+
     # PPT Generation
     ppt_minio_bucket: str = "ppt-files"
 

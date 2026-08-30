@@ -26,6 +26,7 @@ from core.infrastructure.db.repositories import (
     DocumentRepositoryImpl,
 )
 from core.infrastructure.minio.client import get_minio_client
+from core.infrastructure.redis.client import get_redis_client
 from core.permissions import require_visible_kb
 from models.tables import Document
 
@@ -33,8 +34,17 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# 文档原文预览缓存（docling 单次解析约 25-30s，不缓存则每次打开详情都重跑）。
+# 使用独立 db，与 intent(db2) / rerank(db3) 隔离。
+_doc_content_cache = get_redis_client(db=4)
 
-def _try_docling_extract(file_data: bytes, file_ext: str) -> str | None:
+
+def _doc_content_cache_key(doc_id: str, file_hash: str | None) -> str:
+    """缓存 key 带上 file_hash：文档内容变化时 key 自动失效，无需显式清理。"""
+    return f"doc:content:v1:{doc_id}:{file_hash or 'none'}"
+
+
+def _try_docling_extract(file_data: bytes, file_ext: str, doc_id: str) -> str | None:
     """优先用 Docling 端口提取预览文本。未配置或失败时返回 None（降级内置提取）。"""
     from core.application.document_parsing import get_document_parser
     from core.domain.document_parsing.port import DocumentParseError
@@ -42,8 +52,9 @@ def _try_docling_extract(file_data: bytes, file_ext: str) -> str | None:
     parser = get_document_parser()
     if parser is None:
         return None
+    # 文件名带上文档 id 前缀：解析服务日志里能区分是哪份文档（原先统一为 preview.* 无法定位）
     try:
-        parsed = parser.parse(f"preview.{file_ext}", file_data)
+        parsed = parser.parse(f"{doc_id[:8]}-preview.{file_ext}", file_data)
     except DocumentParseError as e:
         logger.warning(f"[DocPreview] Docling 提取失败，降级到内置提取: {e}")
         return None
@@ -52,12 +63,12 @@ def _try_docling_extract(file_data: bytes, file_ext: str) -> str | None:
     return parsed.content
 
 
-def _extract_text(file_data: bytes, file_ext: str) -> str:
+def _extract_text(file_data: bytes, file_ext: str, doc_id: str) -> str:
     """从原始文件字节提取可预览文本（用于文档切片详情页）。"""
     file_ext = file_ext.lower().lstrip(".")
     if file_ext in ("pdf", "docx"):
         # 优先 Docling（预览即结构化 Markdown，表格/多栏还原更好），失败降级内置提取
-        docling_md = _try_docling_extract(file_data, file_ext)
+        docling_md = _try_docling_extract(file_data, file_ext, doc_id)
         if docling_md is not None:
             return docling_md
 
@@ -231,6 +242,41 @@ async def get_document(
     return Response(data=_document_response(doc, chunk_count=chunk_count))
 
 
+def _load_and_cache_document_text(
+    doc_id: str,
+    file_path: str,
+    file_type: str,
+    file_hash: str | None,
+) -> str:
+    """读取原文并解析为可预览文本，同时回填缓存。
+
+    **同步阻塞函数**：MinIO 读取 + docling 解析单次约 25-30s，若直接在 async 路由里
+    调用会阻塞整个事件循环，导致解析期间所有请求全部卡死。必须由调用方丢进线程池。
+    """
+    try:
+        minio_client = get_minio_client()
+        response = minio_client.get_object(settings.minio_bucket, file_path)
+        file_data = response.read()
+    except Exception as e:
+        logger.warning(f"[DocumentContent] 读取 MinIO 失败: {file_path}, error={e}")
+        raise NotFoundException("Document content not available") from e
+
+    text = _extract_text(file_data, file_type, doc_id)
+
+    if text:
+        try:
+            # set(ex=) 而非 setex：redis-py 2.6.12+ 已废弃 setex
+            _doc_content_cache.set(
+                _doc_content_cache_key(doc_id, file_hash),
+                text,
+                ex=settings.doc_content_cache_ttl_sec,
+            )
+        except Exception as e:
+            logger.warning(f"[DocumentContent] 写入缓存失败: {e}")
+
+    return text
+
+
 @router.get("/{doc_id}/content", response_model=Response[DocumentContentResponse])
 async def get_document_content(
     kb_id: str,
@@ -244,15 +290,27 @@ async def get_document_content(
     if not doc or doc.knowledge_base_id != kb.id:
         raise NotFoundException("Document not found")
 
+    # 解析结果缓存：命中直接返回，避免重复跑 docling（单次 25-30s）
+    cache_key = _doc_content_cache_key(str(doc.id), doc.file_hash)
     try:
-        minio_client = get_minio_client()
-        response = minio_client.get_object(settings.minio_bucket, doc.file_path)
-        file_data = response.read()
+        cached = _doc_content_cache.get(cache_key)
     except Exception as e:
-        logger.warning(f"[DocumentContent] 读取 MinIO 失败: {doc.file_path}, error={e}")
-        raise NotFoundException("Document content not available") from e
+        cached = None
+        logger.warning(f"[DocumentContent] 读取缓存失败（降级为直接解析）: {e}")
 
-    text = _extract_text(file_data, doc.file_type)
+    if cached:
+        logger.info(f"[DocumentContent] 命中缓存 doc_id={doc.id}")
+        return Response(data=DocumentContentResponse(content=cached))
+
+    # 读原文 + 解析是同步阻塞（约 25-30s），丢到线程池执行，避免阻塞事件循环
+    text = await run_in_threadpool(
+        _load_and_cache_document_text,
+        str(doc.id),
+        doc.file_path,
+        doc.file_type,
+        doc.file_hash,
+    )
+
     return Response(data=DocumentContentResponse(content=text))
 
 
