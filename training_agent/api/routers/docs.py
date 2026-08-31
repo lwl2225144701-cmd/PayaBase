@@ -49,6 +49,27 @@ def _doc_content_cache_key(doc_id: str, file_hash: str | None) -> str:
     return f"doc:content:v2:{doc_id}:{file_hash or 'none'}"
 
 
+def _load_stored_preview_markdown(doc_id: str) -> str | None:
+    """读取索引时落存的完整 Markdown（MinIO parsed/{doc_id}.md）。
+
+    方案 B 预览主路径: 索引任务双导出的 embedded 版全文直接读,
+    零解析。对象不存在(存量文档未回填)或读取失败返回 None, 调用方走旧路径。
+    """
+    try:
+        resp = get_minio_client().get_object(settings.minio_bucket, f"parsed/{doc_id}.md")
+        try:
+            data = resp.read()
+        finally:
+            resp.close()
+            resp.release_conn()
+        text = data.decode("utf-8")
+        return text if text.strip() else None
+    except Exception as e:
+        # 存量文档无该对象属常态(NoSuchKey), 静默走旧路径; 其他异常记警告
+        logger.info(f"[DocumentContent] MinIO 全文未命中({type(e).__name__}), 走旧路径: doc_id={doc_id}")
+        return None
+
+
 def _try_docling_extract(file_data: bytes, file_ext: str, doc_id: str) -> str | None:
     """优先用 Docling 端口提取预览文本。未配置或失败时返回 None（降级内置提取）。"""
     from core.application.document_parsing import get_document_parser
@@ -296,7 +317,14 @@ async def get_document_content(
     if not doc or doc.knowledge_base_id != kb.id:
         raise NotFoundException("Document not found")
 
-    # 解析结果缓存：命中直接返回，避免重复跑 docling（单次 25-30s）
+    # 路径 1(方案 B, 零解析): 索引时已把完整 Markdown 落存 MinIO parsed/{doc_id}.md,
+    # 直接读取, 毫秒级返回。对象不存在(存量文档)或读取失败时走旧路径。
+    stored_md = await run_in_threadpool(_load_stored_preview_markdown, str(doc.id))
+    if stored_md:
+        logger.info(f"[DocumentContent] 命中 MinIO 全文 doc_id={doc.id}")
+        return Response(data=DocumentContentResponse(content=stored_md))
+
+    # 路径 2(存量兜底): 解析结果缓存命中直接返回，避免重复跑 docling（单次 25-30s）
     cache_key = _doc_content_cache_key(str(doc.id), doc.file_hash)
     try:
         cached = _doc_content_cache.get(cache_key)
@@ -308,7 +336,7 @@ async def get_document_content(
         logger.info(f"[DocumentContent] 命中缓存 doc_id={doc.id}")
         return Response(data=DocumentContentResponse(content=cached))
 
-    # 读原文 + 解析是同步阻塞（约 25-30s），丢到线程池执行，避免阻塞事件循环
+    # 路径 2(续): 读原文 + 解析是同步阻塞（约 25-30s），丢到线程池执行，避免阻塞事件循环
     text = await run_in_threadpool(
         _load_and_cache_document_text,
         str(doc.id),

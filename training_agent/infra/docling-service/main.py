@@ -154,12 +154,22 @@ def _extract_error(result) -> str:
     return getattr(result, "error", None) or "unknown"
 
 
-def _convert_bytes(filename: str, content: bytes, options: dict | None = None) -> str:
-    """用 docling 把单个文件的字节解析为 Markdown 文本。"""
+def _convert_bytes(filename: str, content: bytes, options: dict | None = None) -> dict:
+    """用 docling 把单个文件的字节解析为 Markdown。
+
+    返回要合并进 document 对象的字段:
+    - 单模式: {"md_content": <该模式导出的 md>}
+    - both 模式: {"md_content": <embedded 版>, "md_content_placeholder": <placeholder 版>}
+      一次转换(25-30s 大头)双导出(瞬间), 供索引同时获得
+      纯文本 chunk 源与带内嵌图片的预览全文, 省去第二次解析。
+    """
     options = options or {}
     image_mode = (options.get("image_export_mode") or "placeholder").lower()
 
-    converter = get_converter(image_mode)
+    # both 与 embedded 同样需要转换期生成图片, 复用 embedded converter
+    converter = get_converter(
+        "embedded" if image_mode in ("embedded", "both") else "placeholder"
+    )
     try:
         from docling.datamodel.base_models import DocumentStream
 
@@ -171,7 +181,13 @@ def _convert_bytes(filename: str, content: bytes, options: dict | None = None) -
     status = getattr(result, "status", "success")
     if status != "success":
         raise RuntimeError(f"docling 转换失败: {_extract_error(result)}")
-    return _export_markdown(result, image_mode)
+
+    if image_mode == "both":
+        return {
+            "md_content": _export_markdown(result, "embedded"),
+            "md_content_placeholder": _export_markdown(result, "placeholder"),
+        }
+    return {"md_content": _export_markdown(result, image_mode)}
 
 
 @app.get("/v1/health")
@@ -192,8 +208,11 @@ async def convert_file(
     - 单文件: ``{"success": true, "document": {"md_content": "..."}}``
     - 多文件: ``{"success": true, "results": [{"filename": ..., "document": {...}}]}``
 
-    ``options``（JSON 字符串）由调用方传入，本服务目前消费
-    ``image_export_mode``（placeholder / embedded），其余字段暂不消费。
+    ``options``（JSON 字符串）由调用方传入，本服务消费 ``image_export_mode``：
+    - ``placeholder``（默认）/ ``embedded``：单模式，document 只含 ``md_content``；
+    - ``both``：一次转换双导出，document 含 ``md_content``（embedded 版）与
+      ``md_content_placeholder``（占位符版），供索引链路同时取两种产物。
+    其余字段暂不消费。
     """
     if not files:
         raise HTTPException(status_code=400, detail="未提供文件")
@@ -210,8 +229,8 @@ async def convert_file(
     try:
         for f in files:
             content = await f.read()
-            md = _convert_bytes(f.filename or "document", content, options=opts)
-            outputs.append({"filename": f.filename, "document": {"md_content": md}})
+            doc_fields = _convert_bytes(f.filename or "document", content, options=opts)
+            outputs.append({"filename": f.filename, "document": doc_fields})
     except Exception as e:  # 转换失败 -> 调用方据此降级到内置解析器
         logger.exception("[Docling] 解析失败: %s", e)
         raise HTTPException(status_code=500, detail=f"解析失败: {e}")

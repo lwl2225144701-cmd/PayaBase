@@ -234,13 +234,38 @@ def _docling_filename(title: str, doc_id: str, file_ext: str) -> str:
     return f"{base}.{file_ext}"
 
 
+def _store_preview_markdown(doc_id: str, markdown: str) -> None:
+    """把完整 Markdown 落存 MinIO parsed/{doc_id}.md, 供文档预览接口直读。
+
+    方案 B(预览零解析): 索引时转换一次, 双导出的 embedded 版全文落存,
+    预览不再重复跑 docling。失败仅告警不阻断索引(预览可走旧路径兜底)。
+    """
+    try:
+        from core.infrastructure.minio.client import get_minio_client
+
+        data = markdown.encode("utf-8")
+        get_minio_client().put_object(
+            settings.minio_bucket,
+            f"parsed/{doc_id}.md",
+            io.BytesIO(data),
+            len(data),
+            content_type="text/markdown; charset=utf-8",
+        )
+        logger.info(f"[Index] 预览全文已落存 MinIO: parsed/{doc_id}.md ({len(data)} bytes)")
+    except Exception as e:
+        logger.warning(f"[Index] 预览全文落存失败(不影响索引, 预览走旧路径): {e}")
+
+
 def _try_docling_parse(
     file_data: bytes,
     filename: str,
+    doc_id: str = "",
 ) -> LCDocument | None:
     """尝试用 Docling 端口解析文档为 Markdown Document。
 
     未配置或解析失败时返回 None（调用方降级到内置解析器）。
+    优先走 parse_dual（一次转换双导出）: placeholder 版喂分块,
+    embedded 版落存 MinIO 供预览直读; 服务端旧版无 both 时自动降级单模式。
     """
     from core.application.document_parsing import get_document_parser
     from core.domain.document_parsing.port import DocumentParseError
@@ -249,14 +274,26 @@ def _try_docling_parse(
     if parser is None:
         return None
     try:
-        parsed = parser.parse(filename, file_data)
+        placeholder_md: str | None = None
+        embedded_md: str | None = None
+        parser_name = "docling"
+        parse_dual = getattr(parser, "parse_dual", None)
+        if parse_dual is not None:
+            placeholder_md, embedded_md = parse_dual(filename, file_data)
+        else:
+            parsed = parser.parse(filename, file_data)
+            placeholder_md = parsed.content
+            parser_name = parsed.parser_name
+
+        if embedded_md and doc_id:
+            _store_preview_markdown(doc_id, embedded_md)
     except DocumentParseError as e:
         logger.warning(f"[Stage2] Docling 解析失败，降级到内置解析器: {e}")
         return None
-    if not parsed.content or not parsed.content.strip():
+    if not placeholder_md or not placeholder_md.strip():
         logger.warning("[Stage2] Docling 解析结果为空，降级到内置解析器")
         return None
-    return LCDocument(page_content=parsed.content, metadata={"parser_type": parsed.parser_name, "content_format": parsed.content_format})
+    return LCDocument(page_content=placeholder_md, metadata={"parser_type": parser_name, "content_format": "markdown"})
 
 
 def parse_document_to_langchain(
@@ -273,7 +310,7 @@ def parse_document_to_langchain(
     if file_ext == "pdf":
         # 优先 Docling（结构化 Markdown，表格/多栏/OCR 更强），失败降级 PDFParser
         filename = _docling_filename(title, doc_id, file_ext)
-        docling_doc = _try_docling_parse(file_data, filename)
+        docling_doc = _try_docling_parse(file_data, filename, doc_id=doc_id)
         if docling_doc is not None:
             docling_doc.metadata.update(
                 _base_metadata(kb_id, doc_id, tenant_id, file_ext, docling_doc.metadata["parser_type"], title, source_type, source_url)
@@ -305,7 +342,7 @@ def parse_document_to_langchain(
         # docx 优先 Docling（表格原生转 Markdown）；.doc 旧格式仍由 parse_word_document 报错提示
         if file_ext == "docx":
             filename = _docling_filename(title, doc_id, file_ext)
-            docling_doc = _try_docling_parse(file_data, filename)
+            docling_doc = _try_docling_parse(file_data, filename, doc_id=doc_id)
             if docling_doc is not None:
                 docling_doc.metadata.update(
                     _base_metadata(kb_id, doc_id, tenant_id, file_ext, docling_doc.metadata["parser_type"], title, source_type, source_url)

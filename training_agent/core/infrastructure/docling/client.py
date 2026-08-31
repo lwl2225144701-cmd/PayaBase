@@ -122,6 +122,84 @@ class DoclingClient:
 
         raise last_error or DocumentParseError("无可用 API 路径")
 
+    def parse_dual(self, filename: str, content: bytes) -> tuple[str, str | None]:
+        """一次转换同时获取两种图片导出的 Markdown（索引链路专用）。
+
+        服务端 both 模式只做一次转换(25-30s 大头), 双导出(瞬间):
+        - placeholder 版 → 分块/向量化(chunk 纯文本)
+        - embedded 版    → 落 MinIO 供文档预览直读(含 base64 图片)
+
+        Returns:
+            (placeholder_md, embedded_md) —
+            服务端为旧版(不支持 both)时 embedded_md 为 None,
+            调用方应仅使用 placeholder_md 并跳过预览全文落存。
+
+        Raises:
+            DocumentParseError: 未配置、服务不可达、非 2xx 或结果为空
+        """
+        if not self.enabled:
+            raise DocumentParseError("DOCLING_SERVICE_URL 未配置")
+
+        last_error: DocumentParseError | None = None
+        for path in _CONVERT_PATHS:
+            url = f"{self.base_url}{path}"
+            try:
+                resp = httpx.post(
+                    url,
+                    files={"files": (filename, content)},
+                    data={"options": json.dumps(dict(_PARSE_OPTIONS, image_export_mode="both"))},
+                    timeout=self.timeout,
+                    trust_env=False,
+                )
+            except httpx.HTTPError as e:
+                raise DocumentParseError(f"请求失败: {e}") from e
+
+            if resp.status_code in (404, 405, 501):
+                last_error = DocumentParseError(f"{path} 不可用: HTTP {resp.status_code}")
+                continue
+            if resp.status_code >= 400:
+                raise DocumentParseError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+
+            try:
+                payload = resp.json()
+            except ValueError as e:
+                raise DocumentParseError(f"响应非 JSON: {resp.text[:200]}") from e
+
+            doc = self._extract_document(payload)
+            placeholder_md = (doc.get("md_content_placeholder") or "").strip()
+            embedded_md = (doc.get("md_content") or "").strip()
+            if placeholder_md:
+                logger.info(
+                    "[Docling] 双导出成功: file=%s, path=%s, placeholder=%d字, embedded=%d字",
+                    filename, path, len(placeholder_md), len(embedded_md),
+                )
+                return placeholder_md, (embedded_md or None)
+            # 旧版服务不识别 both: md_content 是单模式导出, 无 placeholder 字段
+            if embedded_md:
+                logger.info(
+                    "[Docling] 服务端不支持 both, 降级单模式: file=%s, %d字",
+                    filename, len(embedded_md),
+                )
+                return embedded_md, None
+            raise DocumentParseError("响应缺少 md_content")
+
+        raise last_error or DocumentParseError("无可用 API 路径")
+
+    @staticmethod
+    def _extract_document(payload: dict) -> dict:
+        """从响应中提取 document 对象(单文件/多文件两种形态)。"""
+        if not isinstance(payload, dict):
+            return {}
+        doc = payload.get("document")
+        if isinstance(doc, dict):
+            return doc
+        results = payload.get("results")
+        if isinstance(results, list) and results:
+            first = results[0]
+            if isinstance(first, dict) and isinstance(first.get("document"), dict):
+                return first["document"]
+        return {}
+
     @staticmethod
     def _extract_md_content(payload: dict) -> str:
         """从响应中提取 Markdown。
@@ -129,17 +207,7 @@ class DoclingClient:
         单文件响应: {"success": true, "document": {"md_content": ...}}
         多文件响应: {"success": true, "results": [{"filename": ..., "document": {...}}]}
         """
-        if not isinstance(payload, dict):
-            return ""
-        doc = payload.get("document")
-        if isinstance(doc, dict):
-            return doc.get("md_content") or ""
-        results = payload.get("results")
-        if isinstance(results, list) and results:
-            first = results[0]
-            if isinstance(first, dict) and isinstance(first.get("document"), dict):
-                return first["document"].get("md_content") or ""
-        return ""
+        return DoclingClient._extract_document(payload).get("md_content") or ""
 
 
 _client: DoclingClient | None = None

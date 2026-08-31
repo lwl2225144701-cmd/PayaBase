@@ -47,6 +47,14 @@ class DoclingDocumentParser:
             parser_name="docling",
         )
 
+    def parse_dual(self, filename: str, content: bytes) -> tuple[str, str | None]:
+        """一次转换双导出: (placeholder_md, embedded_md | None)。
+
+        索引链路专用 — placeholder 喂分块, embedded 落存供预览直读。
+        服务端旧版不支持 both 时 embedded 为 None。
+        """
+        return self._client.parse_dual(filename, content)
+
 
 def _satisfies_port(parser: DoclingDocumentParser) -> DocumentParserPort:
     """静态类型检查锚点：确保适配器满足端口契约。"""
