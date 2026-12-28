@@ -6,29 +6,55 @@ import (
 	"log/slog"
 	"net/http"
 
+	"payabase/internal/agent"
 	"payabase/internal/config"
 	"payabase/internal/db"
+	"payabase/internal/llm"
 )
 
-// Server wires HTTP routes, middleware, storage, and configuration.
+// Server wires HTTP routes, middleware, storage, LLM client, and Agent runner.
 type Server struct {
-	cfg    *config.Config
-	store  *db.Store
-	logger *slog.Logger
-	mux    *http.ServeMux
+	cfg       *config.Config
+	store     *db.Store
+	logger    *slog.Logger
+	llmClient llm.Client
+	ollama    *llm.OllamaDiscoverer
+	agent     *agent.Runner
+	mux       *http.ServeMux
+}
+
+// Option customizes Server dependencies (useful for testing).
+type Option func(*Server)
+
+func WithLLMClient(c llm.Client) Option {
+	return func(s *Server) {
+		s.llmClient = c
+	}
+}
+
+func WithOllamaDiscoverer(d *llm.OllamaDiscoverer) Option {
+	return func(s *Server) {
+		s.ollama = d
+	}
 }
 
 // New constructs the HTTP server with all registered API routes.
-func New(cfg *config.Config, store *db.Store, logger *slog.Logger) *Server {
+func New(cfg *config.Config, store *db.Store, logger *slog.Logger, opts ...Option) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	s := &Server{
-		cfg:    cfg,
-		store:  store,
-		logger: logger,
-		mux:    http.NewServeMux(),
+		cfg:       cfg,
+		store:     store,
+		logger:    logger,
+		llmClient: llm.NewHTTPClient(),
+		ollama:    llm.NewOllamaDiscoverer(cfg.OllamaBaseURL),
+		mux:       http.NewServeMux(),
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	s.agent = agent.NewRunner(store, s.llmClient)
 	s.registerRoutes()
 	return s
 }
@@ -52,6 +78,23 @@ func (s *Server) registerRoutes() {
 
 	// Instant Full-Text Search
 	s.mux.HandleFunc("POST /api/kbs/{kb_id}/search", s.handleSearchKB)
+
+	// Models (Saved custom models + Ollama auto-discovery)
+	s.mux.HandleFunc("GET /api/models", s.handleListModels)
+	s.mux.HandleFunc("POST /api/models", s.handleCreateModel)
+	s.mux.HandleFunc("POST /api/models/test", s.handleTestInlineModel)
+	s.mux.HandleFunc("PUT /api/models/{model_id}", s.handleUpdateModel)
+	s.mux.HandleFunc("DELETE /api/models/{model_id}", s.handleDeleteModel)
+	s.mux.HandleFunc("PUT /api/models/{model_id}/default", s.handleSetDefaultModel)
+	s.mux.HandleFunc("POST /api/models/{model_id}/test", s.handleTestSavedModel)
+
+	// Conversations & SSE Streaming Chat
+	s.mux.HandleFunc("GET /api/conversations", s.handleListConversations)
+	s.mux.HandleFunc("POST /api/conversations", s.handleCreateConversation)
+	s.mux.HandleFunc("GET /api/conversations/{conv_id}", s.handleGetConversation)
+	s.mux.HandleFunc("PATCH /api/conversations/{conv_id}", s.handleUpdateConversation)
+	s.mux.HandleFunc("DELETE /api/conversations/{conv_id}", s.handleDeleteConversation)
+	s.mux.HandleFunc("POST /api/conversations/{conv_id}/chat", s.handleChatStream)
 }
 
 // Handler returns the root http.Handler wrapped with recovery, logging, CORS, and auth middleware.
