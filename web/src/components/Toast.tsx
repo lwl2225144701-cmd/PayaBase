@@ -41,26 +41,26 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={item.id}
             className={[
-              "pointer-events-auto flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm shadow-lg backdrop-blur transition-all",
+              "pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm shadow-float backdrop-blur transition-all",
               item.kind === "success"
-                ? "border-emerald-200 bg-emerald-50/95 text-emerald-900"
+                ? "border-ok-border bg-ok-soft text-ink"
                 : item.kind === "error"
-                ? "border-red-200 bg-red-50/95 text-red-900"
-                : "border-slate-200 bg-white/95 text-slate-800",
+                ? "border-danger-border bg-danger-soft text-ink"
+                : "border-line-strong bg-elevated text-ink",
             ].join(" ")}
           >
             {item.kind === "success" ? (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-ok" />
             ) : item.kind === "error" ? (
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
             ) : (
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
             )}
             <span className="min-w-0 flex-1 break-words leading-snug">{item.message}</span>
             <button
               type="button"
               onClick={() => dismiss(item.id)}
-              className="rounded p-0.5 opacity-60 hover:opacity-100"
+              className="rounded p-0.5 text-ink-muted hover:text-ink"
               aria-label="关闭通知"
             >
               <X className="h-3.5 w-3.5" />
