@@ -2,60 +2,33 @@
 .env
 .env.local
 .env.*.local
-.env.development
-.env.staging
-.env.production
 
-# ===== Python =====
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-dist/
-*.egg-info/
-.venv/
-venv/
-ENV/
-
-# ===== Node.js / Next.js =====
-node_modules/
-.next/
-out/
-dist/
-build/
-tsconfig.tsbuildinfo
-next-env.d.ts
-
-# ===== IDE =====
-.idea/
-.vscode/
-*.swp
-*.swo
-*~
-
-# ===== 日志 =====
-*.log
-logs/
-
-# ===== 数据库 =====
+# ===== 运行数据与持久化文件 =====
+data/
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 
-# ===== Celery =====
-celerybeat-schedule
-celerybeat.pid
+# ===== Go 编译产物 =====
+bin/
+payabase
+*.exe
+*.test
+*.out
+coverage.html
 
-# ===== 系统 =====
+# ===== 前端构建产物 =====
+web/node_modules/
+web/dist/
+internal/web/dist/
+
+# ===== IDE / 系统 =====
+.idea/
+.vscode/
 .DS_Store
-*.bak
-*.tmp
-
-# ===== 临时文件 =====
+*.swp
+*.log
 tmp/
-temp/
-
-# ===== Agent 工作目录（不纳入版本控制）=====
 .workbuddy/

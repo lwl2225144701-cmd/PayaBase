@@ -1,0 +1,76 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"fmt"
+	"strings"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed schema.sql
+var schemaSQL string
+
+// Store wraps SQLite persistence and FTS5 search operations.
+type Store struct {
+	db *sql.DB
+}
+
+// Open opens (or creates) a SQLite database at path and applies the schema.
+// Pass ":memory:" for ephemeral test databases.
+func Open(path string) (*Store, error) {
+	dsn := buildDSN(path)
+	sqlDB, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+
+	// Single connection eliminates SQLITE_BUSY contention under WAL while easily
+	// serving thousands of local reads/writes per second.
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
+
+	if err := sqlDB.Ping(); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("ping sqlite: %w", err)
+	}
+
+	if _, err := sqlDB.Exec(schemaSQL); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("apply schema: %w", err)
+	}
+
+	return &Store{db: sqlDB}, nil
+}
+
+func buildDSN(path string) string {
+	pragmas := []string{
+		"_pragma=foreign_keys(ON)",
+		"_pragma=busy_timeout(5000)",
+		"_pragma=synchronous(NORMAL)",
+		"_pragma=temp_store(MEMORY)",
+	}
+	if path != ":memory:" && !strings.Contains(path, "mode=memory") {
+		pragmas = append(pragmas, "_pragma=journal_mode(WAL)")
+	}
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	return path + sep + strings.Join(pragmas, "&")
+}
+
+// Close closes the underlying database connection.
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+// Ping verifies database connectivity.
+func (s *Store) Ping(ctx context.Context) error {
+	return s.db.PingContext(ctx)
+}

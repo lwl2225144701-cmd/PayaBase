@@ -1,1 +1,0 @@
-# PayaBase Chat Service Layer

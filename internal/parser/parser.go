@@ -1,0 +1,118 @@
+package parser
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"payabase/internal/db"
+)
+
+var (
+	ErrUnsupportedType = errors.New("不支持的文件类型，仅支持 md / txt / docx / pdf")
+	ErrEmptyContent    = errors.New("未能从文档中提取到有效文本内容")
+)
+
+// ParsedDocument holds the normalized Markdown text, outline, and natural sections.
+type ParsedDocument struct {
+	FileType  string
+	ContentMD string
+	CharCount int
+	Outline   []db.OutlineItem
+	Sections  []db.DocSection
+}
+
+// SupportedExt validates and normalizes a file extension (without leading dot).
+func SupportedExt(filename string) (string, bool) {
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
+	switch ext {
+	case "md", "markdown":
+		return "md", true
+	case "txt":
+		return "txt", true
+	case "docx":
+		return "docx", true
+	case "pdf":
+		return "pdf", true
+	default:
+		return ext, false
+	}
+}
+
+// Parse extracts normalized Markdown/text and builds natural structural sections.
+func Parse(filename string, data []byte) (*ParsedDocument, error) {
+	ext, ok := SupportedExt(filename)
+	if !ok {
+		return nil, fmt.Errorf("%w: .%s", ErrUnsupportedType, ext)
+	}
+
+	var mdText string
+	var err error
+
+	switch ext {
+	case "md":
+		mdText = normalizeText(string(data))
+	case "txt":
+		mdText = normalizeText(string(data))
+	case "docx":
+		mdText, err = extractDocxMarkdown(data)
+		if err != nil {
+			return nil, err
+		}
+	case "pdf":
+		mdText, err = extractPDFMarkdown(data)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	mdText = strings.TrimSpace(mdText)
+	if mdText == "" {
+		if ext == "pdf" {
+			return nil, fmt.Errorf("%w（可能是纯扫描图片 PDF，当前轻量版暂不支持 OCR）", ErrEmptyContent)
+		}
+		return nil, ErrEmptyContent
+	}
+
+	sections := sectionizeMarkdown(mdText, defaultMaxSectionRunes)
+	if len(sections) == 0 {
+		return nil, ErrEmptyContent
+	}
+
+	outline := make([]db.OutlineItem, 0, len(sections))
+	for _, s := range sections {
+		outline = append(outline, db.OutlineItem{
+			SectionNo: s.SectionNo,
+			Heading:   s.Heading,
+			Level:     s.Level,
+			StartLine: s.StartLine,
+			EndLine:   s.EndLine,
+			CharCount: s.CharCount,
+		})
+	}
+
+	return &ParsedDocument{
+		FileType:  ext,
+		ContentMD: mdText,
+		CharCount: utf8.RuneCountInString(mdText),
+		Outline:   outline,
+		Sections:  sections,
+	}, nil
+}
+
+func normalizeText(raw string) string {
+	// Strip UTF-8 BOM if present.
+	raw = strings.TrimPrefix(raw, "\uFEFF")
+	// Replace invalid UTF-8 sequences cleanly.
+	if !utf8.ValidString(raw) {
+		raw = strings.ToValidUTF8(raw, "")
+	}
+	// Normalize line endings.
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\r", "\n")
+	// Strip NUL bytes that could confuse string handling.
+	raw = strings.ReplaceAll(raw, "\x00", "")
+	return raw
+}

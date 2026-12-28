@@ -1,1 +1,0 @@
-"""External document source abstractions."""
