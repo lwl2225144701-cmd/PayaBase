@@ -1,16 +1,26 @@
-.PHONY: dev build test clean
+.PHONY: dev dev-api dev-web build-web build-go build test clean
 
 BINARY := bin/payabase
 
-dev:
+dev-api:
 	go run ./cmd/payabase
 
-build:
+dev-web:
+	cd web && npm run dev
+
+build-web:
+	cd web && npm run build
+
+build-go:
 	@mkdir -p bin
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BINARY) ./cmd/payabase
+
+# Build frontend and embed it into one standalone Go binary.
+build: build-web build-go
 
 test:
 	go test -race -v ./...
 
 clean:
-	rm -rf bin/
+	rm -rf bin/ internal/webui/dist/*
+	touch internal/webui/dist/.keep

@@ -22,7 +22,8 @@ coverage.html
 # ===== 前端构建产物 =====
 web/node_modules/
 web/dist/
-internal/web/dist/
+internal/webui/dist/*
+!internal/webui/dist/.keep
 
 # ===== IDE / 系统 =====
 .idea/

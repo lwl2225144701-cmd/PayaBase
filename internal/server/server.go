@@ -10,6 +10,7 @@ import (
 	"payabase/internal/config"
 	"payabase/internal/db"
 	"payabase/internal/llm"
+	"payabase/internal/webui"
 )
 
 // Server wires HTTP routes, middleware, storage, LLM client, and Agent runner.
@@ -95,6 +96,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PATCH /api/conversations/{conv_id}", s.handleUpdateConversation)
 	s.mux.HandleFunc("DELETE /api/conversations/{conv_id}", s.handleDeleteConversation)
 	s.mux.HandleFunc("POST /api/conversations/{conv_id}/chat", s.handleChatStream)
+
+	// Embedded Web SPA (serves static UI + client-side route fallback)
+	s.mux.Handle("/", webui.Handler())
 }
 
 // Handler returns the root http.Handler wrapped with recovery, logging, CORS, and auth middleware.
