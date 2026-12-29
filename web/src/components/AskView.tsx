@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowUpRight,
   ChevronDown,
   Download,
+  FileText,
   Loader2,
   MessageSquarePlus,
   MessageSquareText,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { leafHeading } from "@/lib/snippet";
 import type { ChatMessage, Citation, Conversation, DocumentItem, ScopeMeta } from "@/types";
 import { MarkdownView } from "./MarkdownView";
 import { ScopedBanner } from "./ScopedBanner";
@@ -233,32 +237,91 @@ export function AskView({
                       />
                     )}
 
-                    {/* Verified Citations Footer Pills */}
-                    {msg.citations && msg.citations.length > 0 && (
-                      <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-line/70 pt-3">
-                        <span className="mr-1 text-[11px] font-medium text-ink-muted">
-                          已核验出处：
-                        </span>
-                        {msg.citations.map((c) => (
-                          <button
-                            key={c.marker}
-                            type="button"
-                            data-citation-badge={c.marker}
-                            onClick={(e) => onCitationClick(c, e.currentTarget)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-accent-border/70 bg-accent-soft/60 px-2 py-0.5 text-[11.5px] font-medium text-accent transition hover:bg-accent hover:text-accent-fg"
-                          >
-                            <span className="font-mono font-semibold">[{c.marker}]</span>
-                            <span className="max-w-[150px] truncate">{c.doc_title}</span>
-                            <span className="font-mono opacity-75">§{c.section_no}</span>
-                          </button>
-                        ))}
-                        {msg.latency_ms > 0 && (
-                          <span className="ml-auto font-mono text-[11px] text-ink-muted">
-                            {(msg.latency_ms / 1000).toFixed(1)}s
-                          </span>
-                        )}
-                      </div>
-                    )}
+                    {/* Grouped Verified Sources List */}
+                    {msg.citations && msg.citations.length > 0 && (() => {
+                      const grouped: { docId: string; docTitle: string; items: Citation[] }[] = [];
+                      const byDoc = new Map<string, { docId: string; docTitle: string; items: Citation[] }>();
+                      for (const c of msg.citations) {
+                        let g = byDoc.get(c.doc_id);
+                        if (!g) {
+                          g = { docId: c.doc_id, docTitle: c.doc_title, items: [] };
+                          byDoc.set(c.doc_id, g);
+                          grouped.push(g);
+                        }
+                        g.items.push(c);
+                      }
+
+                      return (
+                        <div className="mt-4 border-t border-line/70 pt-3">
+                          <div className="mb-2 flex items-center justify-between gap-2 text-[11.5px] text-ink-muted">
+                            <span className="inline-flex items-center gap-1.5 font-medium text-ink-secondary">
+                              <ShieldCheck className="h-3.5 w-3.5 text-aligned" />
+                              <span>已核验出处</span>
+                              <span className="text-ink-muted font-normal">
+                                · {grouped.length} 篇文档 · {msg.citations.length} 处引用
+                              </span>
+                            </span>
+                            {msg.latency_ms > 0 && (
+                              <span className="font-mono text-[11px] text-ink-muted">
+                                {msg.latency_ms < 1000
+                                  ? `${msg.latency_ms}ms`
+                                  : `${(msg.latency_ms / 1000).toFixed(1)}s`}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="divide-y divide-line/60 overflow-hidden rounded-xl border border-line/80 bg-surface">
+                            {grouped.map((g) => (
+                              <div
+                                key={g.docId}
+                                className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2 transition hover:bg-subtle/40"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => onPreviewDoc(g.docId, g.docTitle)}
+                                  className="group/doc flex min-w-0 flex-1 items-center gap-2 text-left"
+                                  title={`全文预览《${g.docTitle}》`}
+                                >
+                                  <FileText className="h-3.5 w-3.5 shrink-0 text-ink-muted transition group-hover/doc:text-accent" />
+                                  <span className="truncate text-[12.5px] font-medium text-ink transition group-hover/doc:text-accent">
+                                    {g.docTitle}
+                                  </span>
+                                  <ArrowUpRight className="h-3 w-3 shrink-0 text-ink-muted opacity-0 transition group-hover/doc:opacity-100 group-hover/doc:text-accent" />
+                                </button>
+
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {g.items.map((c) => {
+                                    const active = activeCitationMarker === c.marker;
+                                    const secTitle = leafHeading(c.heading);
+                                    return (
+                                      <button
+                                        key={c.marker}
+                                        type="button"
+                                        data-citation-badge={c.marker}
+                                        onClick={(e) => onCitationClick(c, e.currentTarget)}
+                                        title={
+                                          secTitle
+                                            ? `${secTitle} · §${c.section_no} · L${c.start_line}–${c.end_line}`
+                                            : `§${c.section_no} · L${c.start_line}–${c.end_line}`
+                                        }
+                                        className={[
+                                          "inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold transition",
+                                          active
+                                            ? "bg-accent text-accent-fg"
+                                            : "bg-accent-soft text-accent hover:bg-accent hover:text-accent-fg",
+                                        ].join(" ")}
+                                      >
+                                        [{c.marker}]
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               );
