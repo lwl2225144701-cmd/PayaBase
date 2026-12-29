@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, FileText, X } from "lucide-react";
+import { leafHeading, prepareCitationSnippet } from "@/lib/snippet";
 import type { Citation } from "@/types";
+import { MarkdownView } from "./MarkdownView";
 
 export interface ActiveCitationAnchor {
   citation: Citation;
@@ -22,11 +24,16 @@ interface CitationPopoverProps {
 
 export function CitationPopover({ anchor, onClose, onOpenSection }: CitationPopoverProps) {
   const cardRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number; placedAbove: boolean; arrowLeft: number }>({
+  const [pos, setPos] = useState<{
+    top: number;
+    left: number;
+    placedAbove: boolean;
+    arrowLeft: number;
+  }>({
     top: 0,
     left: 0,
     placedAbove: true,
-    arrowLeft: 160,
+    arrowLeft: 170,
   });
 
   useEffect(() => {
@@ -49,24 +56,35 @@ export function CitationPopover({ anchor, onClose, onOpenSection }: CitationPopo
     };
   }, [anchor, onClose]);
 
+  const cleanedSnippet = useMemo(
+    () => (anchor ? prepareCitationSnippet(anchor.citation.snippet, anchor.citation.heading) : ""),
+    [anchor]
+  );
+
+  const sectionLabel = useMemo(
+    () => (anchor ? leafHeading(anchor.citation.heading) : ""),
+    [anchor]
+  );
+
   useLayoutEffect(() => {
     if (!anchor) return;
-    const cardW = Math.min(368, window.innerWidth - 24);
-    const cardH = cardRef.current?.offsetHeight ?? 176;
+    const cardW = Math.min(392, window.innerWidth - 24);
+    const cardH = cardRef.current?.offsetHeight ?? 200;
     const anchorCenterX = anchor.rect.left + anchor.rect.width / 2;
 
     let left = anchorCenterX - cardW / 2;
     left = Math.max(12, Math.min(left, window.innerWidth - cardW - 12));
 
     const spaceAbove = anchor.rect.top - 12;
-    const placedAbove = spaceAbove >= cardH + 10 || anchor.rect.bottom + cardH + 20 > window.innerHeight;
+    const placedAbove =
+      spaceAbove >= cardH + 10 || anchor.rect.bottom + cardH + 20 > window.innerHeight;
     const top = placedAbove
       ? Math.max(12, anchor.rect.top - cardH - 10)
       : Math.min(window.innerHeight - cardH - 12, anchor.rect.bottom + 10);
 
     const arrowLeft = Math.max(20, Math.min(cardW - 20, anchorCenterX - left));
     setPos({ top, left, placedAbove, arrowLeft });
-  }, [anchor]);
+  }, [anchor, cleanedSnippet]);
 
   if (!anchor) return null;
   const { citation } = anchor;
@@ -78,7 +96,7 @@ export function CitationPopover({ anchor, onClose, onOpenSection }: CitationPopo
   return (
     <div
       ref={cardRef}
-      style={{ top: pos.top, left: pos.left, width: Math.min(368, window.innerWidth - 24) }}
+      style={{ top: pos.top, left: pos.left, width: Math.min(392, window.innerWidth - 24) }}
       className="animate-pop-in fixed z-50 rounded-2xl border border-line bg-surface p-4 shadow-popover"
       role="dialog"
       aria-label={`原文核验 ${citation.marker}`}
@@ -88,19 +106,21 @@ export function CitationPopover({ anchor, onClose, onOpenSection }: CitationPopo
         style={{ left: pos.arrowLeft - 6 }}
         className={[
           "pointer-events-none absolute h-3 w-3 rotate-45 border-line bg-surface",
-          pos.placedAbove
-            ? "-bottom-1.5 border-b border-r"
-            : "-top-1.5 border-l border-t",
+          pos.placedAbove ? "-bottom-1.5 border-b border-r" : "-top-1.5 border-l border-t",
         ].join(" ")}
       />
 
+      {/* Document & Line Header */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex items-center gap-2">
           <FileText className="h-4 w-4 shrink-0 text-ink-secondary" />
-          <span className="truncate text-[13.5px] font-semibold text-ink">
+          <span
+            className="truncate text-[13.5px] font-semibold text-ink"
+            title={citation.doc_title}
+          >
             {citation.doc_title}
           </span>
-          <span className="shrink-0 font-mono text-[12px] font-medium text-ink-secondary">
+          <span className="shrink-0 font-mono text-[12px] font-medium text-ink-muted">
             · {loc}
           </span>
         </div>
@@ -114,17 +134,23 @@ export function CitationPopover({ anchor, onClose, onOpenSection }: CitationPopo
         </button>
       </div>
 
-      {citation.heading && citation.heading !== "正文" && (
-        <div className="mt-1 truncate pl-6 text-[11.5px] text-ink-muted">
-          {citation.heading}
+      {/* Leaf Section Heading */}
+      {sectionLabel && (
+        <div
+          className="mt-1.5 truncate pl-6 text-[12px] font-medium text-ink-secondary"
+          title={citation.heading}
+        >
+          {sectionLabel}
         </div>
       )}
 
-      <p className="mt-2.5 line-clamp-5 text-[13px] leading-relaxed text-ink-secondary">
-        “{citation.snippet.replace(/^["“]+|["”]+$/g, "")}”
-      </p>
+      {/* Rendered Markdown Quote Excerpt (zero raw ## or ** clutter) */}
+      <div className="scrollbar-thin mt-3 max-h-44 overflow-y-auto border-l-[2.5px] border-line-strong pl-3 pr-1">
+        <MarkdownView content={cleanedSnippet} variant="popover" />
+      </div>
 
-      <div className="mt-3 flex items-center justify-between pt-1">
+      {/* Footer Actions */}
+      <div className="mt-3 flex items-center justify-between border-t border-line/60 pt-2.5">
         <span className="rounded-md bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] font-semibold text-accent">
           [{citation.marker}]
         </span>

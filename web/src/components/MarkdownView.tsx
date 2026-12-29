@@ -7,7 +7,7 @@ import { Check, Copy } from "lucide-react";
 interface MarkdownViewProps {
   content: string;
   className?: string;
-  variant?: "chat" | "document";
+  variant?: "chat" | "document" | "popover";
   headingPrefix?: string;
   activeCitationMarker?: string;
   onCitationClick?: (marker: string, anchorEl: HTMLElement) => void;
@@ -98,6 +98,7 @@ export function MarkdownView({
   onCitationClick,
 }: MarkdownViewProps) {
   const isDoc = variant === "document";
+  const isPop = variant === "popover";
   const processed = useMemo(
     () => (onCitationClick ? linkifyCitations(content) : content),
     [content, onCitationClick]
@@ -115,8 +116,12 @@ export function MarkdownView({
   return (
     <div
       className={[
-        "min-w-0 break-words [overflow-wrap:anywhere] text-ink",
-        isDoc ? "text-[15.5px] leading-[1.85]" : "text-[14px] leading-7",
+        "min-w-0 break-words [overflow-wrap:anywhere]",
+        isDoc
+          ? "text-[15.5px] leading-[1.85] text-ink"
+          : isPop
+            ? "text-[13px] leading-[1.68] text-ink-secondary"
+            : "text-[14px] leading-7 text-ink",
         className ?? "",
       ].join(" ")}
     >
@@ -131,7 +136,9 @@ export function MarkdownView({
               className={
                 isDoc
                   ? "mb-5 mt-2 scroll-mt-6 text-[26px] font-bold leading-snug tracking-tight text-ink first:mt-0"
-                  : "mb-3 mt-5 border-b border-line/70 pb-2 text-lg font-bold tracking-tight text-ink first:mt-0"
+                  : isPop
+                    ? "mb-1.5 mt-2 text-[13.5px] font-semibold text-ink first:mt-0"
+                    : "mb-3 mt-5 border-b border-line/70 pb-2 text-lg font-bold tracking-tight text-ink first:mt-0"
               }
             >
               {children}
@@ -143,7 +150,9 @@ export function MarkdownView({
               className={
                 isDoc
                   ? "mb-3.5 mt-9 scroll-mt-6 text-[20px] font-bold leading-snug tracking-tight text-ink first:mt-0"
-                  : "mb-2 mt-4 text-[16px] font-semibold tracking-tight text-ink first:mt-0"
+                  : isPop
+                    ? "mb-1 mt-2 text-[13px] font-semibold text-ink first:mt-0"
+                    : "mb-2 mt-4 text-[16px] font-semibold tracking-tight text-ink first:mt-0"
               }
             >
               {children}
@@ -155,7 +164,9 @@ export function MarkdownView({
               className={
                 isDoc
                   ? "mb-2.5 mt-7 scroll-mt-6 text-[16.5px] font-semibold leading-snug text-ink first:mt-0"
-                  : "mb-1.5 mt-3.5 text-[14.5px] font-semibold text-ink first:mt-0"
+                  : isPop
+                    ? "mb-1 mt-1.5 text-[13px] font-semibold text-ink first:mt-0"
+                    : "mb-1.5 mt-3.5 text-[14.5px] font-semibold text-ink first:mt-0"
               }
             >
               {children}
@@ -167,14 +178,24 @@ export function MarkdownView({
               className={
                 isDoc
                   ? "mb-2 mt-5 scroll-mt-6 text-[15px] font-semibold text-ink first:mt-0"
-                  : "mb-1.5 mt-3 text-sm font-semibold text-ink first:mt-0"
+                  : isPop
+                    ? "mb-1 mt-1.5 text-[12.5px] font-semibold text-ink first:mt-0"
+                    : "mb-1.5 mt-3 text-sm font-semibold text-ink first:mt-0"
               }
             >
               {children}
             </h4>
           ),
           p: ({ children }) => (
-            <p className={isDoc ? "mb-4 text-ink/90 last:mb-0" : "mb-2.5 text-ink/95 last:mb-0"}>
+            <p
+              className={
+                isDoc
+                  ? "mb-4 text-ink/90 last:mb-0"
+                  : isPop
+                    ? "mb-1.5 text-ink-secondary last:mb-0"
+                    : "mb-2.5 text-ink/95 last:mb-0"
+              }
+            >
               {children}
             </p>
           ),
@@ -184,7 +205,9 @@ export function MarkdownView({
               className={
                 isDoc
                   ? "mb-4 ml-6 list-disc space-y-2 marker:text-ink-muted"
-                  : "mb-3 ml-5 list-disc space-y-1 marker:text-accent/70"
+                  : isPop
+                    ? "mb-1.5 ml-4 list-disc space-y-0.5 marker:text-ink-muted"
+                    : "mb-3 ml-5 list-disc space-y-1 marker:text-accent/70"
               }
             >
               {children}
@@ -195,21 +218,35 @@ export function MarkdownView({
               className={
                 isDoc
                   ? "mb-4 ml-6 list-decimal space-y-2 marker:text-ink-muted"
-                  : "mb-3 ml-5 list-decimal space-y-1 marker:text-accent/80"
+                  : isPop
+                    ? "mb-1.5 ml-4 list-decimal space-y-0.5 marker:text-ink-muted"
+                    : "mb-3 ml-5 list-decimal space-y-1 marker:text-accent/80"
               }
             >
               {children}
             </ol>
           ),
           li: ({ children }) => (
-            <li className={isDoc ? "pl-1 leading-[1.8] text-ink/90" : "leading-7"}>{children}</li>
+            <li
+              className={
+                isDoc
+                  ? "pl-1 leading-[1.8] text-ink/90"
+                  : isPop
+                    ? "leading-[1.65]"
+                    : "leading-7"
+              }
+            >
+              {children}
+            </li>
           ),
           blockquote: ({ children }) => (
             <blockquote
               className={
                 isDoc
                   ? "my-4 border-l-[3px] border-line-strong pl-4 py-0.5 text-[15px] leading-[1.85] text-ink/85 [&>p]:mb-1.5 [&>p:last-child]:mb-0"
-                  : "my-3 rounded-r-lg border-l-2 border-accent bg-accent-soft/50 py-2 pl-3.5 pr-3 text-ink-secondary"
+                  : isPop
+                    ? "my-1.5 border-l-2 border-line-strong pl-2.5 text-ink-secondary"
+                    : "my-3 rounded-r-lg border-l-2 border-accent bg-accent-soft/50 py-2 pl-3.5 pr-3 text-ink-secondary"
               }
             >
               {children}
@@ -228,7 +265,9 @@ export function MarkdownView({
                 className={
                   isDoc
                     ? "rounded-md border border-line/90 bg-subtle/85 px-1.5 py-0.5 font-mono text-[13px] text-ink"
-                    : "rounded-md border border-line/70 bg-subtle px-1.5 py-0.5 font-mono text-[12px] text-accent"
+                    : isPop
+                      ? "rounded border border-line/80 bg-subtle px-1 py-0.2 font-mono text-[11.5px] text-ink"
+                      : "rounded-md border border-line/70 bg-subtle px-1.5 py-0.5 font-mono text-[12px] text-accent"
                 }
                 {...props}
               >

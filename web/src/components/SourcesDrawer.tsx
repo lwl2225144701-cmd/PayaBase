@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { leafHeading, stripMarkdownSyntax } from "@/lib/snippet";
 import type { DocumentItem, SearchHit } from "@/types";
 import { useToast } from "./Toast";
 
@@ -435,10 +436,12 @@ export function SourcesDrawer({
                       </span>
                     </div>
                     {hit.heading && hit.heading !== "正文" && (
-                      <div className="mt-0.5 truncate text-[11px] text-accent">{hit.heading}</div>
+                      <div className="mt-0.5 truncate text-[11px] font-medium text-accent">
+                        {leafHeading(hit.heading)}
+                      </div>
                     )}
                     <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-ink-secondary">
-                      {hit.snippet}
+                      {stripMarkdownSyntax(hit.snippet)}
                     </p>
                   </button>
                 ))
