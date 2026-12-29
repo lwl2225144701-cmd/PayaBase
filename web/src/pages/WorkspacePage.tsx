@@ -740,25 +740,30 @@ export function WorkspacePage() {
       />
 
       {/* ==================== 1. Minimalist Top Bar ==================== */}
-      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-4 md:px-6">
+      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3.5 md:px-6">
         {/* Left Cluster: Brand + KB Switcher + Sources Pill + Add */}
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex shrink-0 items-center gap-2 pr-1">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 pr-0.5">
             <BrandLogo className="h-6 w-6" />
-            <span className="text-[15.5px] font-bold tracking-tight text-ink">PayaBase</span>
+            <span className="hidden text-[15.5px] font-bold tracking-tight text-ink sm:inline">
+              PayaBase
+            </span>
           </div>
 
-          <span className="hidden h-4 w-px bg-line sm:inline-block" />
+          <span className="hidden h-4 w-px shrink-0 bg-line md:inline-block" />
 
-          {/* KB Switcher */}
-          <div ref={kbMenuRef} className="relative">
+          {/* KB Switcher (shrinks smoothly first so narrow windows never overlap) */}
+          <div ref={kbMenuRef} className="relative min-w-0 max-w-[230px] shrink">
             <button
               type="button"
               onClick={() => setKbMenuOpen((v) => !v)}
-              className="inline-flex max-w-[200px] items-center gap-2 rounded-xl border border-line bg-subtle/55 px-3 py-1.5 text-[13px] font-semibold text-ink transition hover:border-line-strong hover:bg-subtle sm:max-w-[240px]"
+              className="flex w-full min-w-0 items-center gap-1.5 rounded-xl border border-line bg-subtle/55 px-2.5 py-1.5 text-[13px] font-semibold text-ink transition hover:border-line-strong hover:bg-subtle sm:px-3"
+              title={activeKB ? activeKB.name : "选择或新建知识库"}
             >
               <Folder className="h-3.5 w-3.5 shrink-0 text-ink-secondary" />
-              <span className="truncate">{activeKB ? activeKB.name : "选择或新建知识库"}</span>
+              <span className="min-w-0 truncate">
+                {activeKB ? activeKB.name : "选择或新建知识库"}
+              </span>
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
             </button>
 
@@ -860,7 +865,7 @@ export function WorkspacePage() {
                 type="button"
                 onClick={() => setSourcesOpen(true)}
                 className={[
-                  "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12.5px] font-medium transition",
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[12.5px] font-medium transition sm:px-3",
                   scopedDocIds.length > 0
                     ? "border-accent-border bg-accent-soft/60 text-accent hover:bg-accent-soft"
                     : "border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink",
@@ -870,11 +875,11 @@ export function WorkspacePage() {
                 <FileText className="h-3.5 w-3.5 shrink-0 opacity-80" />
                 <span className="whitespace-nowrap">
                   {docs.length} Sources
-                  {docs.length > 0 && (
-                    <span className="hidden sm:inline">
-                      {" "}
-                      · {scopedDocIds.length > 0 ? `${inScopeCount} in scope` : "All in scope"}
-                    </span>
+                  {docs.length > 0 && scopedDocIds.length > 0 && (
+                    <span className="hidden md:inline"> · {inScopeCount} in scope</span>
+                  )}
+                  {docs.length > 0 && scopedDocIds.length === 0 && (
+                    <span className="hidden lg:inline"> · All in scope</span>
                   )}
                 </span>
               </button>
@@ -884,7 +889,7 @@ export function WorkspacePage() {
                 type="button"
                 disabled={uploading}
                 onClick={() => quickAddFileRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-[12.5px] font-semibold text-ink transition hover:border-line-strong hover:bg-subtle/60 disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-[12.5px] font-semibold text-ink transition hover:border-line-strong hover:bg-subtle/60 disabled:opacity-50"
                 title="快捷上传本地文档到当前知识库"
               >
                 {uploading ? (
@@ -892,14 +897,14 @@ export function WorkspacePage() {
                 ) : (
                   <Plus className="h-3.5 w-3.5" />
                 )}
-                <span className="hidden sm:inline">Add</span>
+                <span className="hidden md:inline">Add</span>
               </button>
             </>
           )}
         </div>
 
         {/* Right Cluster: PWA Install + Model Capsule + Theme + Settings */}
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {installPrompt && (
             <button
               type="button"
@@ -908,7 +913,7 @@ export function WorkspacePage() {
                 const choice = await installPrompt.userChoice;
                 if (choice.outcome === "accepted") setInstallPrompt(null);
               }}
-              className="hidden items-center gap-1.5 rounded-full border border-accent-border bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent transition hover:bg-accent hover:text-accent-fg md:inline-flex"
+              className="hidden items-center gap-1.5 rounded-full border border-accent-border bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent transition hover:bg-accent hover:text-accent-fg xl:inline-flex"
             >
               <Download className="h-3.5 w-3.5" />
               <span>安装桌面应用</span>
@@ -920,7 +925,7 @@ export function WorkspacePage() {
             <button
               type="button"
               onClick={() => setModelMenuOpen((v) => !v)}
-              className="inline-flex max-w-[180px] items-center gap-2 rounded-full border border-line bg-subtle/55 px-3 py-1.5 text-[12.5px] font-semibold text-ink transition hover:border-line-strong hover:bg-subtle"
+              className="inline-flex max-w-[140px] items-center gap-1.5 rounded-full border border-line bg-subtle/55 px-2.5 py-1.5 text-[12.5px] font-semibold text-ink transition hover:border-line-strong hover:bg-subtle sm:px-3 lg:max-w-[180px]"
               title="切换当前使用的模型"
             >
               <span
