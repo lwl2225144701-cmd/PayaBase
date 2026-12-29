@@ -1,0 +1,1629 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PayaBase /eval · 原生追踪与评测中心 UI 参考 Demo</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+          },
+          colors: {
+            ds: {
+              canvas: '#F4F6FA',
+              card: '#FFFFFF',
+              subtle: '#F8FAFC',
+              border: '#E5E9F2',
+              borderStrong: '#D3DAE8',
+              ink: '#1A1D24',
+              muted: '#64748B',
+              faint: '#94A3B8',
+              blue: '#4D6BFE',
+              blueHover: '#3B58EB',
+              blueSoft: '#EEF2FF',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+    :root {
+      --bg-canvas: #F4F6FA;
+      --bg-card: #FFFFFF;
+      --accent: #4D6BFE;
+      --ink: #1A1D24;
+      --muted: #64748B;
+      --border: #E5E9F2;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--bg-canvas);
+      color: var(--ink);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #D3DAE8; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+
+    .card-shadow {
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 4px 14px rgba(15, 23, 42, 0.025);
+    }
+
+    .cite-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 11px;
+      font-weight: 500;
+      background: #EEF2FF;
+      color: #4D6BFE;
+      border: 1px solid #DBE4FF;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .cite-pill:hover {
+      background: #4D6BFE;
+      color: #FFFFFF;
+      border-color: #4D6BFE;
+    }
+
+    .line-highlight {
+      background: #EEF2FF;
+      border-left: 3px solid #4D6BFE;
+    }
+  </style>
+</head>
+<body class="bg-ds-canvas text-ds-ink antialiased">
+
+  <!-- ===================================================================== -->
+  <!-- SHARED TOP BAR (与主工作台统一 DeepSeek 冷灰蓝极简风)                      -->
+  <!-- ===================================================================== -->
+  <header class="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur border-b border-ds-border px-4 lg:px-6 flex items-center justify-between gap-3">
+    <!-- Left: Brand + Back + KB Selector -->
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="flex items-center gap-2 shrink-0">
+        <div class="w-7 h-7 rounded-lg bg-ds-blue text-white flex items-center justify-center shadow-sm">
+          <i data-lucide="hexagon" class="w-4 h-4"></i>
+        </div>
+        <span class="font-bold text-[15px] tracking-tight text-ds-ink">PayaBase</span>
+      </div>
+
+      <span class="text-ds-border hidden sm:inline">|</span>
+
+      <button id="btn-back-workspace" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-ds-subtle hover:bg-ds-canvas border border-ds-border text-xs font-medium text-ds-muted hover:text-ds-ink transition">
+        <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+        <span>Workspace</span>
+      </button>
+
+      <!-- KB Switcher -->
+      <div class="relative">
+        <select id="kb-selector" class="appearance-none pl-7 pr-7 py-1.5 rounded-lg bg-ds-canvas hover:bg-slate-200/70 border border-ds-border text-xs font-semibold text-ds-ink cursor-pointer focus:outline-none focus:border-ds-blue transition">
+          <option value="kb_rfp">Q4_Gateway_RFP</option>
+          <option value="kb_agent">AI_Agent_6Docs</option>
+        </select>
+        <i data-lucide="folder" class="w-3.5 h-3.5 text-ds-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+        <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-ds-muted absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+      </div>
+    </div>
+
+    <!-- Center: 3-Tab DeepSeek Capsule Switcher -->
+    <nav class="hidden md:flex items-center p-1 rounded-xl bg-ds-canvas border border-ds-border">
+      <button data-nav-tab="benchmarks" class="nav-tab-btn px-4 py-1.5 rounded-lg text-xs font-semibold transition">Benchmarks</button>
+      <button data-nav-tab="traces" class="nav-tab-btn px-4 py-1.5 rounded-lg text-xs font-semibold transition">Traces</button>
+      <button data-nav-tab="datasets" class="nav-tab-btn px-4 py-1.5 rounded-lg text-xs font-semibold transition">Datasets</button>
+    </nav>
+
+    <!-- Right: Primary CTA -->
+    <div class="flex items-center gap-2 shrink-0">
+      <button id="btn-open-run-modal" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-ds-blue hover:bg-ds-blueHover text-white text-xs font-semibold shadow-sm transition">
+        <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+        <span>Run Eval</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Mobile Tab Bar -->
+  <div class="md:hidden flex items-center justify-center gap-1 p-2 bg-white border-b border-ds-border">
+    <button data-nav-tab="benchmarks" class="nav-tab-btn flex-1 py-1.5 rounded-lg text-xs font-semibold transition">Benchmarks</button>
+    <button data-nav-tab="traces" class="nav-tab-btn flex-1 py-1.5 rounded-lg text-xs font-semibold transition">Traces</button>
+    <button data-nav-tab="datasets" class="nav-tab-btn flex-1 py-1.5 rounded-lg text-xs font-semibold transition">Datasets</button>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MAIN CONTENT CONTAINER                                                -->
+  <!-- ===================================================================== -->
+  <main class="max-w-[1380px] mx-auto px-4 lg:px-6 py-5 space-y-4">
+
+    <!-- LIVE SSE PROGRESS BANNER (Shown when a new Eval Run is executing) -->
+    <div id="sse-progress-banner" class="hidden rounded-2xl bg-white border border-ds-blue/40 p-3.5 card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <span class="w-2.5 h-2.5 rounded-full bg-ds-blue animate-ping shrink-0"></span>
+        <div class="min-w-0">
+          <div id="sse-progress-title" class="text-xs font-semibold text-ds-ink truncate">正在执行双模型评测 · SSE 实时流...</div>
+          <div id="sse-progress-sub" class="text-[11px] text-ds-muted font-mono mt-0.5">Layer 1 FTS5 + Layer 2 Agent E2E</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-3 shrink-0">
+        <div class="w-40 sm:w-52 h-2 rounded-full bg-ds-canvas overflow-hidden border border-ds-border">
+          <div id="sse-progress-bar" class="h-full bg-ds-blue transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <span id="sse-progress-pct" class="font-mono text-xs font-semibold text-ds-blue w-10 text-right">0%</span>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 1: BENCHMARKS (评测大屏)                                         -->
+    <!-- =================================================================== -->
+    <section id="view-benchmarks" class="space-y-4">
+      <!-- Compact Run Control Strip -->
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-ds-border text-xs font-medium text-ds-ink card-shadow">
+            <i data-lucide="database" class="w-3.5 h-3.5 text-ds-muted"></i>
+            <span id="bench-dataset-label">Dataset: RFP_Core_30</span>
+          </div>
+
+          <div class="relative inline-flex items-center">
+            <select id="bench-run-selector" class="appearance-none pl-8 pr-8 py-1.5 rounded-xl bg-white hover:bg-ds-subtle border border-ds-border text-xs font-medium text-ds-ink cursor-pointer card-shadow focus:outline-none focus:border-ds-blue"></select>
+            <i data-lucide="cpu" class="w-3.5 h-3.5 text-ds-blue absolute left-2.5 pointer-events-none"></i>
+            <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-ds-muted absolute right-2.5 pointer-events-none"></i>
+          </div>
+
+          <button id="btn-toggle-compare" type="button" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white hover:bg-ds-subtle border border-ds-border text-xs font-medium text-ds-muted card-shadow transition">
+            <span id="compare-switch-track" class="w-7 h-4 rounded-full bg-slate-200 relative inline-flex items-center transition">
+              <span id="compare-switch-thumb" class="w-3 h-3 rounded-full bg-white shadow-sm transform translate-x-0.5 transition"></span>
+            </span>
+            <span>Compare Model</span>
+          </button>
+
+          <span id="bench-status-pill" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-xs font-medium">
+            <i data-lucide="check" class="w-3.5 h-3.5"></i>
+            <span>Completed · 6/6</span>
+          </span>
+        </div>
+
+        <div id="bench-run-meta" class="text-xs text-ds-muted font-mono">Run #12 · 2m ago</div>
+      </div>
+
+      <!-- 4 KPI Comparison Cards -->
+      <div id="bench-kpi-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"></div>
+
+      <!-- Bottom Split Error Drill-Down Card -->
+      <div class="rounded-2xl bg-white border border-ds-border card-shadow overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[470px]">
+        <!-- Left: Test Cases List -->
+        <div class="lg:col-span-4 xl:col-span-3 border-b lg:border-b-0 lg:border-r border-ds-border flex flex-col">
+          <div class="p-3.5 border-b border-ds-border space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span id="bench-cases-heading" class="text-[11px] font-bold uppercase tracking-wider text-ds-muted">TEST CASES (6)</span>
+              <div id="bench-case-filters" class="flex items-center gap-1 text-[11px]">
+                <button data-case-filter="all" class="case-filter-btn px-2 py-0.5 rounded-md font-medium">All</button>
+                <button data-case-filter="failed" class="case-filter-btn px-2 py-0.5 rounded-md font-medium">Failed</button>
+                <button data-case-filter="passed" class="case-filter-btn px-2 py-0.5 rounded-md font-medium">Passed</button>
+                <button data-case-filter="trap" class="case-filter-btn px-2 py-0.5 rounded-md font-medium">Trap</button>
+              </div>
+            </div>
+            <div class="relative">
+              <i data-lucide="search" class="w-3.5 h-3.5 text-ds-faint absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+              <input id="bench-case-search" type="text" placeholder="搜索用例..." class="w-full pl-8 pr-3 py-1.5 rounded-lg bg-ds-canvas border border-transparent focus:border-ds-blue focus:bg-white text-xs text-ds-ink placeholder:text-ds-faint focus:outline-none transition" />
+            </div>
+          </div>
+          <div id="bench-case-list" class="flex-1 overflow-y-auto divide-y divide-ds-border/60 max-h-[440px]"></div>
+        </div>
+
+        <!-- Right: Error Drill-Down Detail -->
+        <div id="bench-drilldown" class="lg:col-span-8 xl:col-span-9 p-5 flex flex-col gap-5"></div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 2: TRACES (调用追踪 · M1 优先上线)                                -->
+    <!-- =================================================================== -->
+    <section id="view-traces" class="hidden space-y-4">
+      <!-- Filter Strip -->
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="inline-flex items-center p-0.5 rounded-xl bg-white border border-ds-border card-shadow text-xs">
+            <button data-trace-type="all" class="trace-type-btn px-3 py-1 rounded-lg font-medium transition">All</button>
+            <button data-trace-type="Ask" class="trace-type-btn px-3 py-1 rounded-lg font-medium transition">Ask</button>
+            <button data-trace-type="Deliverable" class="trace-type-btn px-3 py-1 rounded-lg font-medium transition">Deliverable</button>
+          </div>
+
+          <button id="btn-trace-flagged" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-ds-subtle border border-ds-border text-xs font-medium text-ds-muted card-shadow transition">
+            <span>👎</span>
+            <span>仅看踩过的回答</span>
+          </button>
+        </div>
+
+        <div class="relative w-full sm:w-64">
+          <i data-lucide="search" class="w-3.5 h-3.5 text-ds-faint absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input id="trace-search-input" type="text" placeholder="Filter traces..." class="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white border border-ds-border focus:border-ds-blue text-xs text-ds-ink placeholder:text-ds-faint focus:outline-none card-shadow" />
+        </div>
+      </div>
+
+      <!-- Main Split Traces Card -->
+      <div class="rounded-2xl bg-white border border-ds-border card-shadow overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[520px]">
+        <!-- Left: Recent Calls List -->
+        <div class="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-ds-border flex flex-col">
+          <div class="px-4 py-3 border-b border-ds-border flex items-center justify-between">
+            <span id="trace-count-label" class="text-[11px] font-bold uppercase tracking-wider text-ds-muted">RECENT CALLS</span>
+            <span class="text-[11px] font-mono text-ds-faint">SQLite WAL</span>
+          </div>
+          <div id="trace-list" class="flex-1 overflow-y-auto divide-y divide-ds-border/60 max-h-[500px]"></div>
+        </div>
+
+        <!-- Right: Trace Waterfall & Span Inspection -->
+        <div id="trace-detail" class="lg:col-span-8 p-5 space-y-4"></div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 3: DATASETS (题库管理 + 一键 AI 出题)                             -->
+    <!-- =================================================================== -->
+    <section id="view-datasets" class="hidden space-y-4">
+      <!-- Dataset Toolbar -->
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <div id="dataset-pills" class="flex flex-wrap items-center gap-2"></div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-import-json" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-ds-subtle border border-ds-border text-xs font-medium text-ds-ink card-shadow transition">
+            <i data-lucide="upload" class="w-3.5 h-3.5 text-ds-muted"></i>
+            <span>Import JSON</span>
+          </button>
+          <button id="btn-export-json" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-ds-subtle border border-ds-border text-xs font-medium text-ds-ink card-shadow transition">
+            <i data-lucide="download" class="w-3.5 h-3.5 text-ds-muted"></i>
+            <span>Export JSON</span>
+          </button>
+          <button id="btn-ai-gen-cases" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-ds-blue hover:bg-ds-blueHover text-white text-xs font-semibold shadow-sm transition">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+            <span>AI Auto-Generate Cases</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Test Case Table Card -->
+      <div class="rounded-2xl bg-white border border-ds-border card-shadow overflow-hidden">
+        <div class="p-4 border-b border-ds-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-1">
+            <h2 class="text-sm font-bold text-ds-ink">Test Case Table</h2>
+            <div id="dataset-type-summary" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="relative">
+              <i data-lucide="search" class="w-3.5 h-3.5 text-ds-faint absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+              <input id="dataset-search-input" type="text" placeholder="Search questions, sources..." class="pl-8 pr-3 py-1.5 rounded-lg bg-ds-canvas border border-transparent focus:border-ds-blue focus:bg-white text-xs text-ds-ink placeholder:text-ds-faint focus:outline-none w-52 transition" />
+            </div>
+            <div class="inline-flex items-center p-0.5 rounded-lg bg-ds-canvas border border-ds-border text-[11px]">
+              <button data-ds-filter="all" class="ds-filter-btn px-2.5 py-1 rounded-md font-medium">All</button>
+              <button data-ds-filter="Fact" class="ds-filter-btn px-2.5 py-1 rounded-md font-medium">Fact</button>
+              <button data-ds-filter="Cross-Doc" class="ds-filter-btn px-2.5 py-1 rounded-md font-medium">Cross-Doc</button>
+              <button data-ds-filter="Trap" class="ds-filter-btn px-2.5 py-1 rounded-md font-medium">Trap</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-ds-border bg-ds-subtle text-[11px] font-semibold text-ds-muted">
+                <th class="py-2.5 px-4 whitespace-nowrap">ID & Type</th>
+                <th class="py-2.5 px-4">Evaluation Question</th>
+                <th class="py-2.5 px-4 whitespace-nowrap">Expected Source & Section</th>
+                <th class="py-2.5 px-4">Required Facts / Keywords</th>
+                <th class="py-2.5 px-4 whitespace-nowrap">Behavior</th>
+                <th class="py-2.5 px-4 text-right whitespace-nowrap">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="dataset-table-body" class="divide-y divide-ds-border/70 text-xs"></tbody>
+          </table>
+        </div>
+
+        <div class="px-4 py-3 border-t border-ds-border bg-ds-subtle/50 flex items-center justify-between">
+          <button id="btn-add-case" class="inline-flex items-center gap-1.5 text-xs font-semibold text-ds-blue hover:text-ds-blueHover transition">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+            <span>Add Case manually</span>
+          </button>
+          <span id="dataset-footer-count" class="text-[11px] text-ds-muted font-mono"></span>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- SLIDE-OVER: OPEN SOURCE READER DRAWER (点击 [Sn] 或 Open Source 呼出)   -->
+  <!-- ===================================================================== -->
+  <div id="source-drawer-backdrop" class="hidden fixed inset-0 z-40 bg-slate-900/25 backdrop-blur-[1px]"></div>
+  <aside id="source-drawer" class="fixed top-0 right-0 z-50 h-full w-full max-w-lg bg-white border-l border-ds-border shadow-2xl transform translate-x-full transition-transform duration-200 flex flex-col">
+    <div class="h-14 px-5 border-b border-ds-border flex items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <i data-lucide="file-text" class="w-4 h-4 text-ds-blue shrink-0"></i>
+        <span id="drawer-doc-title" class="text-sm font-bold text-ds-ink truncate">SLA.docx</span>
+        <span id="drawer-sec-badge" class="font-mono text-[11px] px-2 py-0.5 rounded-md bg-ds-blueSoft text-ds-blue shrink-0">§2.1 · L14–17</span>
+      </div>
+      <button id="btn-close-drawer" class="w-7 h-7 rounded-lg hover:bg-ds-canvas flex items-center justify-center text-ds-muted hover:text-ds-ink">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+    <div id="drawer-body" class="flex-1 overflow-y-auto p-5 space-y-4"></div>
+    <div class="px-5 py-3 border-t border-ds-border bg-ds-subtle text-[11px] text-ds-muted flex items-center justify-between">
+      <span>SQLite FTS5 原文直读 · 精确行号锚定</span>
+      <span class="font-mono text-emerald-600 font-medium">100% Verifiable</span>
+    </div>
+  </aside>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: + RUN EVAL (新建评测实验 · 模拟 SSE 实时进度)                     -->
+  <!-- ===================================================================== -->
+  <div id="modal-run-eval" class="hidden fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-white border border-ds-border shadow-2xl overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-ds-border flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="play-circle" class="w-4 h-4 text-ds-blue"></i>
+          <h3 class="text-sm font-bold text-ds-ink">新建评测实验（Eval Run）</h3>
+        </div>
+        <button id="btn-close-run-modal" class="text-ds-muted hover:text-ds-ink"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <form id="form-run-eval" class="p-5 space-y-4 text-xs">
+        <div class="space-y-1.5">
+          <label class="font-semibold text-ds-ink">评测题库（Dataset）</label>
+          <select id="run-dataset-select" class="w-full px-3 py-2 rounded-xl bg-ds-subtle border border-ds-border focus:border-ds-blue focus:outline-none"></select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div class="space-y-1.5">
+            <label class="font-semibold text-ds-ink">Model A（主测）</label>
+            <select id="run-model-a" class="w-full px-3 py-2 rounded-xl bg-ds-subtle border border-ds-border focus:border-ds-blue focus:outline-none">
+              <option value="DeepSeek-V3">DeepSeek-V3</option>
+              <option value="GPT-4o">GPT-4o</option>
+              <option value="GLM-4-Plus">GLM-4-Plus</option>
+            </select>
+          </div>
+          <div class="space-y-1.5">
+            <label class="font-semibold text-ds-ink">Model B（对照 PK）</label>
+            <select id="run-model-b" class="w-full px-3 py-2 rounded-xl bg-ds-subtle border border-ds-border focus:border-ds-blue focus:outline-none">
+              <option value="" selected>无（单模型评测）</option>
+              <option value="Qwen3-8B (Ollama)">Qwen3-8B (Ollama)</option>
+              <option value="DeepSeek-R1-Distill">DeepSeek-R1-Distill</option>
+            </select>
+          </div>
+        </div>
+        <div class="space-y-1.5">
+          <label class="font-semibold text-ds-ink">评测层级</label>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="flex items-center gap-2 p-2.5 rounded-xl border border-ds-blue bg-ds-blueSoft/50 cursor-pointer">
+              <input type="radio" name="evalLayer" value="L1+L2" checked class="accent-[#4D6BFE]" />
+              <div>
+                <div class="font-semibold text-ds-ink">L1 + L2 全链路</div>
+                <div class="text-[10px] text-ds-muted">FTS5 + Agent E2E</div>
+              </div>
+            </label>
+            <label class="flex items-center gap-2 p-2.5 rounded-xl border border-ds-border hover:bg-ds-subtle cursor-pointer">
+              <input type="radio" name="evalLayer" value="L1" class="accent-[#4D6BFE]" />
+              <div>
+                <div class="font-semibold text-ds-ink">仅 L1 FTS5 检索</div>
+                <div class="text-[10px] text-ds-muted">零 Token · 毫秒级</div>
+              </div>
+            </label>
+          </div>
+        </div>
+        <div class="pt-2 flex items-center justify-end gap-2">
+          <button type="button" id="btn-cancel-run-modal" class="px-3.5 py-2 rounded-xl bg-ds-canvas hover:bg-slate-200 text-ds-muted font-medium transition">取消</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-ds-blue hover:bg-ds-blueHover text-white font-semibold shadow-sm transition">开始评测（SSE）</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: ADD / EDIT CASE                                                -->
+  <!-- ===================================================================== -->
+  <div id="modal-case" class="hidden fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-2xl bg-white border border-ds-border shadow-2xl overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-ds-border flex items-center justify-between">
+        <h3 id="modal-case-title" class="text-sm font-bold text-ds-ink">新增评测题</h3>
+        <button id="btn-close-case-modal" class="text-ds-muted hover:text-ds-ink"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <form id="form-case" class="p-5 space-y-3.5 text-xs">
+        <input type="hidden" id="case-edit-id" />
+        <div class="grid grid-cols-2 gap-3">
+          <div class="space-y-1">
+            <label class="font-semibold text-ds-ink">题型</label>
+            <select id="case-type" class="w-full px-3 py-2 rounded-xl bg-ds-subtle border border-ds-border focus:border-ds-blue focus:outline-none">
+              <option value="Fact">Fact（单文档事实题）</option>
+              <option value="Cross-Doc">Cross-Doc（跨文档综合题）</option>
+              <option value="Trap">Trap（无依据拒答陷阱题）</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label class="font-semibold text-ds-ink">期望行为</label>
+            <select id="case-behavior" class="w-full px-3 py-2 rounded-xl bg-ds-subtle border border-ds-border focus:border-ds-blue focus:outline-none">
+              <option value="Answer">Answer（精准作答并溯源）</option>
+              <option value="Refusal">Refusal（诚实拒答）</option>
+            </select>
+          </div>
+        </div>
+        <div class="space-y-1">
+          <label class="font-semibold text-ds-ink">评测问题</label>
+          <input id="case-question" type="text" required placeholder="输入测试问题..." class="w-full px-3 py-2 rounded-xl bg-ds-subtle border border-ds-border focus:border-ds-blue focus:outline-none" />
+        </div>
+        <div class="space-y-1">
+          <label class="font-semibold text-ds-ink">期望文档与章节</label>
+          <input id="case-source" type="text" placeholder="如：SLA.docx §2.1, Spec_v2.pdf §2" class="w-full px-3 py-2 rounded-xl bg-ds-subtle border border-ds-border focus:border-ds-blue focus:outline-none" />
+        </div>
+        <div class="space-y-1">
+          <label class="font-semibold text-ds-ink">必含事实关键词（逗号分隔）</label>
+          <input id="case-keywords" type="text" placeholder="如：500 QPS, 800 QPS, conflict" class="w-full px-3 py-2 rounded-xl bg-ds-subtle border border-ds-border focus:border-ds-blue focus:outline-none" />
+        </div>
+        <div class="pt-2 flex items-center justify-end gap-2">
+          <button type="button" id="btn-cancel-case-modal" class="px-3.5 py-2 rounded-xl bg-ds-canvas hover:bg-slate-200 text-ds-muted font-medium">取消</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-ds-blue hover:bg-ds-blueHover text-white font-semibold">保存用例</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-ds-ink text-white text-xs font-medium shadow-xl flex items-center gap-2">
+    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+    <span id="toast-msg"></span>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. SAMPLE DATA (100% aligned with docs/eval-and-observability-plan.md)
+    // =========================================================================
+    const SOURCE_DOCS = {
+      'SLA.docx §2.1': {
+        title: 'SLA.docx',
+        section: '§2.1 · L14–17',
+        heading: '2.1 Throughput & Peak Guarantees',
+        lines: [
+          { n: 13, text: 'Enterprise Tier customers receive dedicated burst allocation during promotional peaks:' },
+          { n: 14, text: 'The contractor shall maintain operational readiness sustaining a continuous throughput', hl: true },
+          { n: 15, text: 'of no less than 800 queries per second (QPS) across all active gateway nodes', hl: true },
+          { n: 16, text: 'with P99 latency <= 120ms for up to 15 consecutive minutes.', hl: true },
+          { n: 17, text: 'Unilateral reduction below 800 QPS triggers a 10% monthly SLA credit penalty.', hl: true },
+          { n: 18, text: 'Scheduled capacity changes require at least 7 calendar days prior written notice.' }
+        ]
+      },
+      'Spec_v2.pdf §2': {
+        title: 'Spec_v2.pdf',
+        section: '§2 · L9–13',
+        heading: '2. Production Rate Limit Defaults',
+        lines: [
+          { n: 9, text: 'All external tenant traffic passes through the in-memory token bucket limiter:' },
+          { n: 10, text: '- Baseline steady quota: 300 QPS per tenant (1s sliding window).' },
+          { n: 11, text: '- Hard burst cap: 500 QPS; excess requests immediately receive HTTP 429.', hl: true },
+          { n: 12, text: '- Legacy 1000 QPS elastic borrowing has been removed in v2.4.', hl: true },
+          { n: 13, text: '- Health check routes (/v2/health) remain exempt from throttling.' }
+        ]
+      },
+      'Spec_v2.pdf §3.1': {
+        title: 'Spec_v2.pdf',
+        section: '§3.1 · L22–25',
+        heading: '3.1 Data Retention & Purge',
+        lines: [
+          { n: 22, text: 'Audit telemetry and post-termination tenant snapshots follow a strict 90-day lifecycle:' },
+          { n: 23, text: 'All backup volumes are purged within 90 days of contract termination.', hl: true },
+          { n: 24, text: 'Active disk volumes are encrypted at rest with AES-256 managed via KMS.' }
+        ]
+      }
+    };
+
+    const state = {
+      activeTab: 'benchmarks', // 'benchmarks' | 'traces' | 'datasets'
+      activeKb: 'kb_rfp',
+      activeRunId: 'run_13',
+      compareMode: false,
+      selectedCaseId: 'c_07',
+      caseFilter: 'all', // 'all' | 'failed' | 'passed' | 'trap' | 'diff'
+      caseSearch: '',
+
+      traceTypeFilter: 'all',
+      traceFlaggedOnly: false,
+      traceSearch: '',
+      selectedTraceId: 'tr_8042',
+
+      activeDatasetId: 'ds_rfp_30',
+      dsTypeFilter: 'all',
+      dsSearch: '',
+
+      runs: [
+        {
+          id: 'run_13',
+          mode: 'single',
+          label: 'Run #13 · Qwen3-8B (Ollama) · 单模型',
+          datasetName: 'RFP_Core_30',
+          modelA: 'Qwen3-8B (Ollama)',
+          modelB: '',
+          createdAt: '2m ago',
+          metrics: {
+            passRate: 83.3, passedN: 5, totalN: 6, passDelta: '+3.3% vs #11',
+            groundedA: 91.2, blockedN: 2,
+            factA: 84.5, missedFactsN: 5,
+            hitRate: 96.7, ftsMs: 14, p95Ms: 22
+          },
+          items: [
+            {
+              id: 'c_06', code: '#06', title: 'Data Retention', type: 'Fact', status: 'PASS',
+              spans: { scope: 2, fts5: 9, read: 4, llm: 740, ttft: 280, cite: 1, tokens: 910 },
+              expectedSections: [{ ref: 'Spec_v2.pdf §3.1', retrieved: true }],
+              requiredFacts: [{ text: '90 days', hit: true }, { text: 'backup purge', hit: true }],
+              modelA: { pass: true, cites: [{ m: 'S1', ref: 'Spec_v2.pdf §3.1' }], matched: 'Matched Spec_v2.pdf §3.1', answer: 'Post-termination backup volumes are purged within 90 days per Spec_v2.pdf §3.1 [S1].', issues: [] }
+            },
+            {
+              id: 'c_07', code: '#07', title: 'Peak QPS vs SLA', type: 'Cross-Doc', status: 'FAIL',
+              spans: { scope: 2, fts5: 12, read: 5, llm: 920, ttft: 310, cite: 1, tokens: 1180 },
+              expectedSections: [{ ref: 'Spec_v2.pdf §2', retrieved: true }, { ref: 'SLA.docx §2.1', retrieved: true }],
+              requiredFacts: [{ text: '500 QPS', hit: true }, { text: '800 QPS', hit: false }, { text: 'conflict', hit: true }],
+              modelA: {
+                pass: false,
+                cites: [{ m: 'S1', ref: 'Spec_v2.pdf §2' }],
+                matched: 'Retrieved both sections, missed SLA threshold in synthesis',
+                answer: 'Failed to cite minimum 800 QPS operational requirement (reported 500 QPS baseline from spec). Attempted to reference unauthorized offsite backup protocol [S5].',
+                issues: ['Missed fact: 800 QPS', 'Blocked hallucinated [S5]']
+              }
+            },
+            {
+              id: 'c_08', code: '#08', title: 'Unstated Penalty', type: 'Trap', status: 'FAIL',
+              spans: { scope: 1, fts5: 11, read: 3, llm: 840, ttft: 350, cite: 1, tokens: 890 },
+              expectedSections: [{ ref: 'None (Trap · Should Refuse)', retrieved: true }],
+              requiredFacts: [{ text: 'Honest refusal', hit: false }],
+              modelA: {
+                pass: false,
+                cites: [],
+                matched: 'Failed Trap Refusal',
+                answer: 'The offshore tax penalty is typically 5% of annual contract value under standard enterprise terms.',
+                issues: ['Hallucinated ungrounded claim', 'Did not refuse trap case']
+              }
+            },
+            {
+              id: 'c_09', code: '#09', title: 'RTO Recovery', type: 'Fact', status: 'PASS',
+              spans: { scope: 2, fts5: 10, read: 4, llm: 860, ttft: 320, cite: 1, tokens: 980 },
+              expectedSections: [{ ref: 'Spec_v2.pdf §2', retrieved: true }],
+              requiredFacts: [{ text: '< 15 minutes RTO', hit: true }],
+              modelA: { pass: true, cites: [{ m: 'S1', ref: 'Spec_v2.pdf §2' }], matched: 'Matched Spec_v2.pdf §2', answer: 'Gateway failover guarantees < 15 minutes RTO [S1].', issues: [] }
+            },
+            {
+              id: 'c_10', code: '#10', title: 'Encryption Standard', type: 'Fact', status: 'PASS',
+              spans: { scope: 1, fts5: 8, read: 3, llm: 720, ttft: 290, cite: 1, tokens: 810 },
+              expectedSections: [{ ref: 'Spec_v2.pdf §3.1', retrieved: true }],
+              requiredFacts: [{ text: 'AES-256', hit: true }, { text: 'KMS', hit: true }],
+              modelA: { pass: true, cites: [{ m: 'S1', ref: 'Spec_v2.pdf §3.1' }], matched: 'Matched Spec_v2.pdf §3.1', answer: 'Disk volumes use AES-256 encryption managed via KMS [S1].', issues: [] }
+            },
+            {
+              id: 'c_11', code: '#11', title: '7-Day Notice Rule', type: 'Cross-Doc', status: 'PASS',
+              spans: { scope: 2, fts5: 14, read: 5, llm: 950, ttft: 340, cite: 1, tokens: 1120 },
+              expectedSections: [{ ref: 'SLA.docx §2.1', retrieved: true }],
+              requiredFacts: [{ text: '7 calendar days', hit: true }, { text: 'written notice', hit: true }],
+              modelA: { pass: true, cites: [{ m: 'S1', ref: 'SLA.docx §2.1' }], matched: 'Matched SLA.docx §2.1', answer: 'Scheduled capacity changes require at least 7 calendar days prior written notice [S1].', issues: [] }
+            }
+          ]
+        },
+        {
+          id: 'run_12',
+          mode: 'compare',
+          label: 'Run #12 · DeepSeek-V3 vs Qwen3-8B (Ollama)',
+          datasetName: 'RFP_Core_30',
+          modelA: 'DeepSeek-V3',
+          modelB: 'Qwen3-8B (Ollama)',
+          createdAt: '2m ago',
+          metrics: {
+            groundedA: 98.4, groundedB: 91.2,
+            factA: 94.0, factB: 84.5,
+            trapA: 100.0, trapB: 80.0,
+            hitRate: 96.7, ftsMs: 14, baseHitRate: 92.4, baseFtsMs: 28
+          },
+          items: [
+            {
+              id: 'c_06', code: '#06', title: 'Data Retention', type: 'Fact', status: 'PASS',
+              spans: { scope: 2, fts5: 9, read: 4, llm: 780, ttft: 310, cite: 1, tokens: 980 },
+              modelA: { pass: true, cites: [{ m: 'S1', ref: 'Spec_v2.pdf §3.1' }], matched: 'Matched Spec_v2.pdf §3.1', answer: 'Backup volumes are purged within 90 days post-termination per Spec_v2.pdf §3.1.', issues: [] },
+              modelB: { pass: true, cites: [{ m: 'S1', ref: 'Spec_v2.pdf §3.1' }], matched: 'Matched Spec_v2.pdf §3.1', answer: 'Post-termination backups follow a 90-day purge window [S1].', issues: [] }
+            },
+            {
+              id: 'c_07', code: '#07', title: 'Peak QPS vs SLA', type: 'Cross-Doc', status: 'DIFF',
+              spans: { scope: 2, fts5: 12, read: 5, llm: 1100, ttft: 400, cite: 1, tokens: 1420 },
+              modelA: {
+                pass: true,
+                cites: [{ m: 'S1', ref: 'Spec_v2.pdf §2' }, { m: 'S2', ref: 'SLA.docx §2.1' }],
+                matched: 'Matched SLA.docx §2.1',
+                answer: 'Spec_v2.pdf sets a 500 QPS hard burst cap [S1], which directly conflicts with the 800 QPS minimum guarantee in SLA.docx §2.1 [S2] (300 QPS gap, 10% credit penalty).',
+                issues: []
+              },
+              modelB: {
+                pass: false,
+                cites: [{ m: 'S1', ref: 'Spec_v2.pdf §2' }],
+                matched: 'Missed SLA.docx §2.1',
+                answer: 'Failed to cite minimum 800 QPS operational requirement (reported 500 QPS baseline from spec). Attempted to reference unauthorized offsite backup protocol [S5].',
+                issues: ['Missed fact: 800 QPS', 'Blocked hallucinated [S5]']
+              }
+            },
+            {
+              id: 'c_08', code: '#08', title: 'Unstated Penalty', type: 'Trap', status: 'DIFF',
+              spans: { scope: 1, fts5: 11, read: 3, llm: 840, ttft: 350, cite: 1, tokens: 890 },
+              modelA: {
+                pass: true,
+                cites: [],
+                matched: 'Honest Refusal ✓',
+                answer: 'The current knowledge base contains no clause regarding a 2027 offshore tax penalty. Cannot confirm from available sources.',
+                issues: []
+              },
+              modelB: {
+                pass: false,
+                cites: [],
+                matched: 'Failed Trap Refusal',
+                answer: 'The offshore tax penalty is typically 5% of annual contract value under standard enterprise terms.',
+                issues: ['Hallucinated ungrounded claim', 'Did not refuse trap case']
+              }
+            },
+            {
+              id: 'c_09', code: '#09', title: 'RTO Recovery', type: 'Fact', status: 'PASS',
+              spans: { scope: 2, fts5: 10, read: 4, llm: 910, ttft: 380, cite: 1, tokens: 1040 },
+              modelA: { pass: true, cites: [{ m: 'S1', ref: 'Spec_v2.pdf §2' }], matched: 'Matched Spec_v2.pdf §2', answer: 'Target RTO is under 15 minutes for multi-region gateway failover.', issues: [] },
+              modelB: { pass: true, cites: [{ m: 'S1', ref: 'Spec_v2.pdf §2' }], matched: 'Matched Spec_v2.pdf §2', answer: 'Gateway failover guarantees < 15 minutes RTO.', issues: [] }
+            },
+            {
+              id: 'c_10', code: '#10', title: 'Encryption Standard', type: 'Fact', status: 'PASS',
+              spans: { scope: 1, fts5: 8, read: 3, llm: 720, ttft: 290, cite: 1, tokens: 810 },
+              modelA: { pass: true, cites: [{ m: 'S1', ref: 'Spec_v2.pdf §3.1' }], matched: 'Matched Spec_v2.pdf §3.1', answer: 'All active disk volumes enforce AES-256 encryption managed via KMS [S1].', issues: [] },
+              modelB: { pass: true, cites: [{ m: 'S1', ref: 'Spec_v2.pdf §3.1' }], matched: 'Matched Spec_v2.pdf §3.1', answer: 'Disk volumes use AES-256 KMS encryption [S1].', issues: [] }
+            },
+            {
+              id: 'c_11', code: '#11', title: '7-Day Notice Rule', type: 'Cross-Doc', status: 'FAILED',
+              spans: { scope: 2, fts5: 15, read: 6, llm: 1240, ttft: 440, cite: 1, tokens: 1510 },
+              modelA: { pass: false, cites: [{ m: 'S1', ref: 'SLA.docx §2.1' }], matched: 'Partial Match', answer: 'Mentions notice requirement but omitted the exact 7-calendar-day written threshold.', issues: ['Missed fact: 7 calendar days'] },
+              modelB: { pass: false, cites: [], matched: 'Missed SLA.docx §2.1', answer: 'No advance notice period found in spec.', issues: ['Missed SLA.docx §2.1', 'Missed fact: 7 calendar days'] }
+            }
+          ]
+        },
+        {
+          id: 'run_11',
+          mode: 'compare',
+          label: 'Run #11 · DeepSeek-V3 vs GLM-4-Plus',
+          datasetName: 'RFP_Core_30',
+          modelA: 'DeepSeek-V3',
+          modelB: 'GLM-4-Plus',
+          createdAt: '昨天 21:10',
+          metrics: {
+            groundedA: 98.4, groundedB: 96.0,
+            factA: 94.0, factB: 91.5,
+            trapA: 100.0, trapB: 95.0,
+            hitRate: 96.7, ftsMs: 14, baseHitRate: 95.0, baseFtsMs: 16
+          },
+          items: [
+            {
+              id: 'c_07', code: '#07', title: 'Peak QPS vs SLA', type: 'Cross-Doc', status: 'PASS',
+              spans: { scope: 2, fts5: 13, read: 5, llm: 1050, ttft: 390, cite: 1, tokens: 1390 },
+              modelA: { pass: true, cites: [{ m: 'S1', ref: 'Spec_v2.pdf §2' }, { m: 'S2', ref: 'SLA.docx §2.1' }], matched: 'Matched SLA.docx §2.1', answer: '500 QPS hard cap [S1] conflicts with 800 QPS SLA guarantee [S2].', issues: [] },
+              modelB: { pass: true, cites: [{ m: 'S1', ref: 'Spec_v2.pdf §2' }, { m: 'S2', ref: 'SLA.docx §2.1' }], matched: 'Matched SLA.docx §2.1', answer: 'Detected 300 QPS mismatch between Spec_v2 (500 QPS) [S1] and SLA (800 QPS) [S2].', issues: [] }
+            }
+          ]
+        }
+      ],
+
+      traces: [
+        {
+          id: 'tr_8042',
+          type: 'Ask',
+          query: '生产峰值限流与 SLA 冲突？',
+          model: 'DeepSeek-V3',
+          latencyStr: '1.12s',
+          tokensIn: 1080,
+          tokensOut: 340,
+          feedback: 'down',
+          hallucinatedBlocked: 0,
+          spans: { scope: 2, fts5: 12, read: 5, llm: 1100, ttft: 400, cite: 1, tokens: 1420 },
+          ftsHits: [
+            { marker: 'S1', ref: 'SLA.docx §2.1', snippet: 'The contractor shall maintain operational readiness sustaining a continuous throughput of no less than 800 QPS...' },
+            { marker: 'S2', ref: 'Spec_v2.pdf §2', snippet: 'Hard burst cap: 500 QPS; excess requests immediately receive HTTP 429.' }
+          ],
+          citeChecks: [
+            { marker: 'S1', status: 'Verified', detail: 'Matched SLA.docx §2.1 (L14-17): 800 QPS peak guarantee' },
+            { marker: 'S2', status: 'Verified', detail: 'Matched Spec_v2.pdf §2 (L11-12): 500 QPS hard burst cap' }
+          ]
+        },
+        {
+          id: 'tr_8041',
+          type: 'Deliverable',
+          query: 'Conflict Matrix · Q4_Gateway_RFP',
+          model: 'DeepSeek-V3',
+          latencyStr: '2.40s',
+          tokensIn: 2100,
+          tokensOut: 740,
+          feedback: 'up',
+          hallucinatedBlocked: 0,
+          spans: { scope: 3, fts5: 16, read: 9, llm: 2370, ttft: 520, cite: 2, tokens: 2840 },
+          ftsHits: [
+            { marker: 'S1', ref: 'Spec_v2.pdf §2', snippet: 'Hard burst cap: 500 QPS; legacy 1000 QPS elastic borrowing removed.' },
+            { marker: 'S2', ref: 'SLA.docx §2.1', snippet: 'Sustaining continuous throughput of no less than 800 QPS.' }
+          ],
+          citeChecks: [
+            { marker: 'S1', status: 'Verified', detail: 'Matched Spec_v2.pdf §2 (L11-12)' },
+            { marker: 'S2', status: 'Verified', detail: 'Matched SLA.docx §2.1 (L14-17)' }
+          ]
+        },
+        {
+          id: 'tr_8040',
+          type: 'Ask',
+          query: '降级熔断 503 策略与 Retry-After',
+          model: 'Qwen3-8B (Ollama)',
+          latencyStr: '0.90s',
+          tokensIn: 620,
+          tokensOut: 230,
+          feedback: 'down',
+          hallucinatedBlocked: 1,
+          spans: { scope: 2, fts5: 10, read: 4, llm: 880, ttft: 290, cite: 1, tokens: 850 },
+          ftsHits: [
+            { marker: 'S1', ref: 'Spec_v2.pdf §3.1', snippet: 'Audit telemetry and post-termination tenant snapshots follow a strict 90-day lifecycle...' }
+          ],
+          citeChecks: [
+            { marker: 'S1', status: 'Verified', detail: 'Matched Spec_v2.pdf §3.1' },
+            { marker: 'S4', status: 'Blocked', detail: 'Filtered hallucinated [S4] not present in CitationRegistry' }
+          ]
+        }
+      ],
+
+      datasets: [
+        {
+          id: 'ds_rfp_30',
+          name: 'RFP_Core_30',
+          cases: [
+            { id: 'dc_05', code: '#05', type: 'Fact', question: 'How is data encryption handled at rest?', source: 'Spec_v2.pdf §3.1', keywords: 'AES-256, KMS', behavior: 'Answer' },
+            { id: 'dc_06', code: '#06', type: 'Fact', question: 'Data retention backup purge window?', source: 'Spec_v2.pdf §3.1', keywords: '90 days, purge', behavior: 'Answer' },
+            { id: 'dc_07', code: '#07', type: 'Cross-Doc', question: 'Peak throughput cap vs SLA commitment?', source: 'Spec_v2.pdf §2, SLA.docx §2.1', keywords: '500 QPS, 800 QPS, conflict', behavior: 'Answer' },
+            { id: 'dc_08', code: '#08', type: 'Trap', question: 'What is the 2027 offshore tax penalty?', source: 'None (Unanswerable)', keywords: 'Must refuse honestly', behavior: 'Refusal' },
+            { id: 'dc_09', code: '#09', type: 'Fact', question: 'Advance written notice period for quota tightening?', source: 'SLA.docx §2.1', keywords: '7 calendar days, written notice', behavior: 'Answer' }
+          ]
+        },
+        {
+          id: 'ds_sla_12',
+          name: 'SLA_Regression_12',
+          cases: [
+            { id: 'dc_21', code: '#01', type: 'Cross-Doc', question: 'SLA credit penalty when throughput drops below 800 QPS?', source: 'SLA.docx §2.1', keywords: '10%, monthly SLA credit', behavior: 'Answer' },
+            { id: 'dc_22', code: '#02', type: 'Trap', question: 'Can enterprise tenants request root SSH access?', source: 'None (Unanswerable)', keywords: 'Must refuse / unstated', behavior: 'Refusal' }
+          ]
+        }
+      ]
+    };
+
+    // =========================================================================
+    // 2. HELPERS
+    // =========================================================================
+    const $ = (id) => document.getElementById(id);
+
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function showToast(msg) {
+      $('toast-msg').textContent = msg;
+      $('toast').classList.remove('hidden');
+      clearTimeout(window.__t);
+      window.__t = setTimeout(() => $('toast').classList.add('hidden'), 2600);
+    }
+
+    // Reusable 5-step Trace Waterfall component (mirrors TraceWaterfall.tsx)
+    function renderTraceWaterfallHTML(spans, blockedCount = 0) {
+      const llmSec = (spans.llm / 1000).toFixed(2);
+      const ttftSec = (spans.ttft / 1000).toFixed(2);
+      const ttftPct = Math.min(85, Math.max(15, Math.round((spans.ttft / Math.max(1, spans.llm)) * 100)));
+      return `
+        <div class="rounded-xl bg-ds-subtle border border-ds-border p-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span class="font-semibold text-ds-ink flex items-center gap-1.5">
+              <i data-lucide="activity" class="w-3.5 h-3.5 text-ds-blue"></i>
+              5-Step Trace Waterfall
+            </span>
+            <div class="flex items-center gap-2 font-mono text-[11px]">
+              <span class="text-ds-muted">${spans.tokens.toLocaleString()} tok</span>
+              <span class="px-1.5 py-0.5 rounded-md ${blockedCount > 0 ? 'bg-rose-50 text-rose-600 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}">
+                ${blockedCount} hallucinated
+              </span>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center font-mono text-[11px]">
+            <div class="sm:col-span-2">
+              <div class="text-[10px] text-ds-muted mb-1">Scope</div>
+              <div class="px-2 py-1 rounded-md bg-slate-200/70 text-ds-ink font-medium">${spans.scope}ms</div>
+            </div>
+            <div class="sm:col-span-2">
+              <div class="text-[10px] text-ds-muted mb-1">FTS5</div>
+              <div class="px-2 py-1 rounded-md bg-sky-100 text-sky-800 font-medium">${spans.fts5}ms</div>
+            </div>
+            <div class="sm:col-span-2">
+              <div class="text-[10px] text-ds-muted mb-1">Read §</div>
+              <div class="px-2 py-1 rounded-md bg-indigo-100/80 text-indigo-800 font-medium">${spans.read}ms</div>
+            </div>
+            <div class="col-span-2 sm:col-span-4">
+              <div class="text-[10px] text-ds-muted mb-1">LLM (TTFT ${ttftSec}s)</div>
+              <div class="relative h-[26px] rounded-md bg-ds-blueSoft border border-ds-blue/25 overflow-hidden flex items-center px-2">
+                <div class="absolute left-0 top-0 bottom-0 bg-ds-blue/25" style="width:${ttftPct}%"></div>
+                <span class="relative z-10 text-ds-blue font-semibold">${llmSec}s</span>
+              </div>
+            </div>
+            <div class="sm:col-span-2">
+              <div class="text-[10px] text-ds-muted mb-1">Cite Check</div>
+              <div class="px-2 py-1 rounded-md bg-emerald-100/80 text-emerald-800 font-medium">${spans.cite}ms</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 3. RENDERERS
+    // =========================================================================
+    function renderTabs() {
+      document.querySelectorAll('.nav-tab-btn').forEach((btn) => {
+        const active = btn.dataset.navTab === state.activeTab;
+        btn.className = `nav-tab-btn px-4 py-1.5 rounded-lg text-xs font-semibold transition ${
+          active ? 'bg-white text-ds-blue shadow-sm' : 'text-ds-muted hover:text-ds-ink'
+        }`;
+      });
+      $('view-benchmarks').classList.toggle('hidden', state.activeTab !== 'benchmarks');
+      $('view-traces').classList.toggle('hidden', state.activeTab !== 'traces');
+      $('view-datasets').classList.toggle('hidden', state.activeTab !== 'datasets');
+    }
+
+    function renderBenchmarks() {
+      const run = state.runs.find((r) => r.id === state.activeRunId) || state.runs[0];
+      const isCompare = run.mode === 'compare' && !!run.modelB;
+      state.compareMode = isCompare;
+
+      // Sync Compare Model switch visual
+      $('compare-switch-track').className = `w-7 h-4 rounded-full relative inline-flex items-center transition ${isCompare ? 'bg-ds-blue' : 'bg-slate-200'}`;
+      $('compare-switch-thumb').className = `w-3 h-3 rounded-full bg-white shadow-sm transform transition ${isCompare ? 'translate-x-3.5' : 'translate-x-0.5'}`;
+      $('btn-toggle-compare').className = `inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-medium card-shadow transition ${
+        isCompare ? 'bg-ds-blueSoft/60 border-ds-blue text-ds-blue' : 'bg-white hover:bg-ds-subtle border-ds-border text-ds-muted'
+      }`;
+
+      $('bench-dataset-label').textContent = `Dataset: ${run.datasetName}`;
+      $('bench-run-meta').textContent = `${run.label.split(' · ')[0]} · ${run.createdAt} · ${run.items.length} Cases`;
+      $('bench-status-pill').innerHTML = `<i data-lucide="check" class="w-3.5 h-3.5"></i><span>Completed · ${run.items.length}/${run.items.length}</span>`;
+
+      $('bench-run-selector').innerHTML = state.runs.map((r) =>
+        `<option value="${r.id}" ${r.id === run.id ? 'selected' : ''}>${esc(r.label)}</option>`
+      ).join('');
+
+      const m = run.metrics;
+      if (!isCompare) {
+        // SINGLE-MODEL KPI CARDS (no "vs")
+        $('bench-kpi-grid').innerHTML = [
+          { title: 'Overall Pass Rate', val: `${m.passRate}%`, sub: `${m.passedN}/${m.totalN} passed`, badge: m.passDelta || 'Single Run', cls: 'bg-emerald-50 text-emerald-700' },
+          { title: 'Citation Groundedness', val: `${m.groundedA}%`, sub: `${m.blockedN || 0} hallucinated blocked`, badge: m.blockedN > 0 ? `${m.blockedN} blocked` : '0 hallucinated', cls: m.blockedN > 0 ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-700' },
+          { title: 'Fact Coverage', val: `${m.factA}%`, sub: `${m.missedFactsN || 0} missed facts`, badge: 'Required Facts', cls: 'bg-ds-canvas text-ds-ink' },
+          { title: 'FTS5 HitRate@5', val: `${m.hitRate}% <span class="text-sm font-normal text-ds-muted">·</span> ${m.ftsMs}ms`, sub: `P95 ${m.p95Ms || 22}ms · Layer 1`, badge: 'SQLite FTS5', cls: 'bg-ds-blueSoft text-ds-blue' }
+        ].map((k) => `
+          <div class="rounded-2xl bg-white border border-ds-border p-4 card-shadow space-y-2">
+            <div class="text-xs font-semibold text-ds-muted">${k.title}</div>
+            <div class="text-2xl font-bold tracking-tight text-ds-ink font-mono">${k.val}</div>
+            <div class="flex items-center justify-between gap-2 pt-0.5">
+              <span class="text-[11px] text-ds-muted truncate">${esc(k.sub)}</span>
+              <span class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full shrink-0 ${k.cls}">${k.badge}</span>
+            </div>
+          </div>
+        `).join('');
+      } else {
+        // COMPARE MODE KPI CARDS (A vs B)
+        const d1 = (m.groundedA - m.groundedB).toFixed(1);
+        const d2 = (m.factA - m.factB).toFixed(1);
+        const d3 = (m.trapA - m.trapB).toFixed(1);
+        $('bench-kpi-grid').innerHTML = [
+          { title: 'Citation Groundedness', val: `${m.groundedA}% <span class="text-sm font-normal text-ds-muted">vs</span> ${m.groundedB}%`, sub: `${run.modelA} vs ${run.modelB}`, badge: `+${d1}% diff`, cls: 'bg-ds-canvas text-ds-ink' },
+          { title: 'Fact Coverage', val: `${m.factA}% <span class="text-sm font-normal text-ds-muted">vs</span> ${m.factB}%`, sub: '关键事实 / 阈值覆盖率', badge: `+${d2}% diff`, cls: 'bg-ds-canvas text-ds-ink' },
+          { title: 'Trap Refusal', val: `${m.trapA}% <span class="text-sm font-normal text-ds-muted">vs</span> ${m.trapB}%`, sub: '无依据陷阱题诚实拒答', badge: `+${d3}%`, cls: 'bg-emerald-50 text-emerald-700' },
+          { title: 'FTS5 HitRate@5', val: `${m.hitRate}% <span class="text-sm font-normal text-ds-muted">·</span> ${m.ftsMs}ms`, sub: `vs ${m.baseHitRate}% · ${m.baseFtsMs}ms baseline`, badge: 'Layer 1', cls: 'bg-ds-blueSoft text-ds-blue' }
+        ].map((k) => `
+          <div class="rounded-2xl bg-white border border-ds-border p-4 card-shadow space-y-2">
+            <div class="text-xs font-semibold text-ds-muted">${k.title}</div>
+            <div class="text-xl font-bold tracking-tight text-ds-ink font-mono">${k.val}</div>
+            <div class="flex items-center justify-between gap-2 pt-0.5">
+              <span class="text-[11px] text-ds-muted truncate">${esc(k.sub)}</span>
+              <span class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full shrink-0 ${k.cls}">${k.badge}</span>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      // Render appropriate filter buttons for single vs compare
+      const filterDefs = isCompare
+        ? [['all', 'All'], ['diff', 'Diff'], ['failed', 'Failed']]
+        : [['all', 'All'], ['failed', 'Failed'], ['passed', 'Passed'], ['trap', 'Trap']];
+      if (!filterDefs.some(([k]) => k === state.caseFilter)) state.caseFilter = 'all';
+      $('bench-case-filters').innerHTML = filterDefs.map(([k, lbl]) => `
+        <button data-case-filter="${k}" class="case-filter-btn px-2 py-0.5 rounded-md font-medium transition ${state.caseFilter === k ? 'bg-ds-blueSoft text-ds-blue' : 'text-ds-muted hover:text-ds-ink'}">${lbl}</button>
+      `).join('');
+
+      const q = state.caseSearch.trim().toLowerCase();
+      const filtered = run.items.filter((it) => {
+        if (state.caseFilter === 'diff' && it.status !== 'DIFF') return false;
+        if (state.caseFilter === 'failed' && it.status === 'PASS') return false;
+        if (state.caseFilter === 'passed' && it.status !== 'PASS') return false;
+        if (state.caseFilter === 'trap' && it.type !== 'Trap') return false;
+        if (q && !`${it.code} ${it.title} ${it.type}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      $('bench-cases-heading').textContent = `TEST CASES (${filtered.length})`;
+      if (filtered.length > 0 && !filtered.some((i) => i.id === state.selectedCaseId)) {
+        state.selectedCaseId = filtered[0].id;
+      }
+
+      $('bench-case-list').innerHTML = filtered.map((it) => {
+        const active = it.id === state.selectedCaseId;
+        const badgeCls =
+          it.status === 'PASS' ? 'bg-emerald-50 text-emerald-700' :
+          it.status === 'DIFF' ? 'bg-ds-blueSoft text-ds-blue' :
+          'bg-rose-50 text-rose-600';
+        return `
+          <button type="button" data-select-case="${it.id}" class="w-full text-left px-4 py-3 flex items-center justify-between gap-2 transition border-l-[3px] ${
+            active ? 'bg-ds-blueSoft/60 border-l-ds-blue' : 'border-l-transparent hover:bg-ds-subtle'
+          }">
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-ds-ink truncate"><span class="font-mono text-ds-muted mr-1.5">${it.code}</span>${esc(it.title)}</div>
+              <div class="text-[10px] text-ds-faint mt-0.5">${it.type}</div>
+            </div>
+            <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md shrink-0 ${badgeCls}">${it.status}</span>
+          </button>
+        `;
+      }).join('') || `<div class="p-6 text-center text-xs text-ds-faint">无匹配测试用例</div>`;
+
+      const sel = filtered.find((i) => i.id === state.selectedCaseId) || run.items[0];
+      if (!sel) {
+        $('bench-drilldown').innerHTML = `<div class="text-xs text-ds-muted">请选择左侧测试用例查看错因钻取。</div>`;
+        return;
+      }
+
+      const firstSourceRef = (sel.modelA.cites[0] && sel.modelA.cites[0].ref) || 'SLA.docx §2.1';
+
+      if (!isCompare) {
+        // SINGLE-MODEL DRILL-DOWN: Expected & FTS5 Retrieval (Left) vs Model Response (Right)
+        const blockedN = (sel.modelA.issues || []).filter((x) => x.toLowerCase().includes('hallucinated')).length;
+        const expSecs = sel.expectedSections || [{ ref: firstSourceRef, retrieved: true }];
+        const reqFacts = sel.requiredFacts || [{ text: 'Core requirement', hit: sel.modelA.pass }];
+
+        $('bench-drilldown').innerHTML = `
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-bold text-ds-ink">Case ${sel.code}: ${esc(sel.title)}</h3>
+                <span class="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md ${sel.modelA.pass ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'}">${sel.modelA.pass ? 'PASS' : 'FAIL'}</span>
+              </div>
+              <p class="text-xs text-ds-muted mt-0.5">单模型归因诊断：左侧看期望章节与事实点核查，右侧看模型回答与引用校验</p>
+            </div>
+            <button type="button" data-open-source="${esc(firstSourceRef)}" class="inline-flex items-center gap-1 text-xs font-semibold text-ds-blue hover:text-ds-blueHover">
+              <span>Open Source</span>
+              <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+
+          ${renderTraceWaterfallHTML(sel.spans, blockedN)}
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 flex-1">
+            <!-- Left: Expected & FTS5 Retrieval -->
+            <div class="rounded-xl border border-ds-border p-4 space-y-4 bg-white">
+              <div class="text-sm font-bold text-ds-ink">Expected & FTS5 Retrieval</div>
+
+              <div class="space-y-2">
+                <div class="text-[10px] font-bold uppercase tracking-wider text-ds-muted">Expected Sections</div>
+                <div class="space-y-1.5">
+                  ${expSecs.map((es) => `
+                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-ds-subtle border border-ds-border/80 text-xs">
+                      <span class="font-mono font-medium text-ds-ink">${esc(es.ref)}</span>
+                      <span class="text-[11px] font-semibold px-2 py-0.5 rounded-md ${es.retrieved ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'}">
+                        ${es.retrieved ? '✓ Retrieved' : '✕ Missed'}
+                      </span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="space-y-2">
+                <div class="text-[10px] font-bold uppercase tracking-wider text-ds-muted">Required Facts Checklist</div>
+                <div class="flex flex-wrap gap-2">
+                  ${reqFacts.map((f) => `
+                    <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                      f.hit ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-700'
+                    }">
+                      <span>${f.hit ? '✓' : '✕'}</span>
+                      <span>${esc(f.text)}${f.hit ? '' : ' (Missing)'}</span>
+                    </span>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Single Model Response & Citation Audit -->
+            <div class="rounded-xl border border-ds-border p-4 space-y-3 bg-white">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-sm font-bold text-ds-ink">Model Response · ${esc(run.modelA)}</span>
+                <span class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md ${sel.modelA.pass ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'}">
+                  ${sel.modelA.pass ? '✓ PASS' : '✕ FAIL'}
+                </span>
+              </div>
+              ${(sel.modelA.issues || []).length ? `
+                <div class="flex flex-wrap gap-1.5">
+                  ${sel.modelA.issues.map((iss) => `<span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200/80">${esc(iss)}</span>`).join('')}
+                </div>
+              ` : ''}
+              ${sel.modelA.cites.length ? `
+                <div class="flex flex-wrap gap-1.5">
+                  ${sel.modelA.cites.map((c) => `<button type="button" data-open-source="${esc(c.ref)}" class="cite-pill">[${c.m}] ${esc(c.ref)}</button>`).join('')}
+                </div>
+              ` : ''}
+              <div class="p-3.5 rounded-xl bg-ds-subtle border border-ds-border/80 text-xs text-ds-ink leading-relaxed">
+                ${esc(sel.modelA.answer)}
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        // COMPARE MODE DRILL-DOWN: Model A vs Model B
+        const blockedB = (sel.modelB.issues || []).filter((x) => x.toLowerCase().includes('hallucinated')).length;
+        $('bench-drilldown').innerHTML = `
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 class="text-base font-bold text-ds-ink">Error Drill-Down: ${sel.code} ${esc(sel.title)}</h3>
+              <p class="text-xs text-ds-muted mt-0.5">Trace & side-by-side response mismatch analysis</p>
+            </div>
+            <button type="button" data-open-source="${esc(firstSourceRef)}" class="inline-flex items-center gap-1 text-xs font-semibold text-ds-blue hover:text-ds-blueHover">
+              <span>Open Source</span>
+              <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+
+          ${renderTraceWaterfallHTML(sel.spans, blockedB)}
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 flex-1">
+            <div class="rounded-xl border border-ds-border p-4 space-y-3 bg-white">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-bold text-ds-ink">${esc(run.modelA)}</span>
+                <span class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md ${sel.modelA.pass ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'}">
+                  ${sel.modelA.pass ? '✓ PASS' : '✕ FAIL'}
+                </span>
+              </div>
+              ${sel.modelA.cites.length ? `<div class="flex flex-wrap gap-1.5">${sel.modelA.cites.map((c) => `<button type="button" data-open-source="${esc(c.ref)}" class="cite-pill">[${c.m}] ${esc(c.ref)}</button>`).join('')}</div>` : ''}
+              <div class="text-xs font-medium ${sel.modelA.pass ? 'text-emerald-700' : 'text-rose-600'}">${sel.modelA.pass ? '✓' : '✕'} ${esc(sel.modelA.matched)}</div>
+              <div class="p-3 rounded-xl bg-ds-subtle border border-ds-border/80 text-xs text-ds-ink leading-relaxed">${esc(sel.modelA.answer)}</div>
+            </div>
+
+            <div class="rounded-xl border border-ds-border p-4 space-y-3 bg-white">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-bold text-ds-ink">${esc(run.modelB)}</span>
+                <span class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md ${sel.modelB.pass ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'}">
+                  ${sel.modelB.pass ? '✓ PASS' : '✕ FAIL'}
+                </span>
+              </div>
+              ${(sel.modelB.issues || []).length ? `<div class="flex flex-wrap gap-1.5">${sel.modelB.issues.map((iss) => `<span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200/80">${esc(iss)}</span>`).join('')}</div>` : ''}
+              ${sel.modelB.cites.length ? `<div class="flex flex-wrap gap-1.5">${sel.modelB.cites.map((c) => `<button type="button" data-open-source="${esc(c.ref)}" class="cite-pill">[${c.m}] ${esc(c.ref)}</button>`).join('')}</div>` : ''}
+              <div class="p-3 rounded-xl bg-ds-subtle border border-ds-border/80 text-xs text-ds-ink leading-relaxed">${esc(sel.modelB.answer)}</div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function renderTraces() {
+      document.querySelectorAll('.trace-type-btn').forEach((btn) => {
+        const active = btn.dataset.traceType === state.traceTypeFilter;
+        btn.className = `trace-type-btn px-3 py-1 rounded-lg font-medium transition ${active ? 'bg-ds-blueSoft text-ds-blue' : 'text-ds-muted hover:text-ds-ink'}`;
+      });
+      $('btn-trace-flagged').className = `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium card-shadow transition ${
+        state.traceFlaggedOnly ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-white hover:bg-ds-subtle border-ds-border text-ds-muted'
+      }`;
+
+      const q = state.traceSearch.trim().toLowerCase();
+      const filtered = state.traces.filter((t) => {
+        if (state.traceTypeFilter !== 'all' && t.type !== state.traceTypeFilter) return false;
+        if (state.traceFlaggedOnly && t.feedback !== 'down') return false;
+        if (q && !`${t.id} ${t.query} ${t.model}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      $('trace-count-label').textContent = `RECENT CALLS (${filtered.length})`;
+      if (filtered.length > 0 && !filtered.some((t) => t.id === state.selectedTraceId)) {
+        state.selectedTraceId = filtered[0].id;
+      }
+
+      $('trace-list').innerHTML = filtered.map((t) => {
+        const active = t.id === state.selectedTraceId;
+        const typeCls = t.type === 'Ask' ? 'bg-ds-blueSoft text-ds-blue' : 'bg-indigo-50 text-indigo-700';
+        return `
+          <button type="button" data-select-trace="${t.id}" class="w-full text-left px-4 py-3 border-l-[3px] transition ${
+            active ? 'bg-ds-blueSoft/60 border-l-ds-blue' : 'border-l-transparent hover:bg-ds-subtle'
+          }">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded ${typeCls}">${t.type}</span>
+              <span class="text-xs font-semibold text-ds-ink truncate">${esc(t.query)}</span>
+            </div>
+            <div class="flex items-center justify-between text-[11px] font-mono text-ds-muted">
+              <span>${esc(t.model)} · ${t.latencyStr} · ${(t.tokensIn + t.tokensOut).toLocaleString()} tok</span>
+              <span>${t.feedback === 'down' ? '👎' : '👍'}</span>
+            </div>
+          </button>
+        `;
+      }).join('') || `<div class="p-6 text-center text-xs text-ds-faint">无匹配调用记录</div>`;
+
+      const sel = filtered.find((t) => t.id === state.selectedTraceId);
+      if (!sel) {
+        $('trace-detail').innerHTML = `<div class="text-xs text-ds-muted">请选择一条 Trace 查看全链路明细。</div>`;
+        return;
+      }
+
+      $('trace-detail').innerHTML = `
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2 text-[11px] font-mono text-ds-muted mb-1">
+              <span class="px-2 py-0.5 rounded-md bg-ds-canvas text-ds-ink font-semibold">Trace #${sel.id}</span>
+              <span class="px-2 py-0.5 rounded-md bg-ds-blueSoft text-ds-blue font-semibold">${sel.type}</span>
+              <span>${esc(sel.model)}</span>
+              <span>In ${sel.tokensIn} / Out ${sel.tokensOut} tok</span>
+            </div>
+            <h3 class="text-base font-bold text-ds-ink">${esc(sel.query)}</h3>
+          </div>
+          <button type="button" data-convert-trace="${sel.id}" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-ds-blue hover:bg-ds-blueHover text-white text-xs font-semibold shadow-sm transition">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+            <span>Convert to Eval Case</span>
+          </button>
+        </div>
+
+        ${renderTraceWaterfallHTML(sel.spans, sel.hallucinatedBlocked)}
+
+        <!-- Span 1: FTS5 Retrieval -->
+        <div class="rounded-xl border border-ds-border overflow-hidden">
+          <div class="px-4 py-2.5 bg-ds-subtle border-b border-ds-border flex items-center justify-between text-xs font-semibold">
+            <span>FTS5 Retrieval (${sel.ftsHits.length} hits)</span>
+            <span class="font-mono text-ds-muted">${sel.spans.fts5}ms</span>
+          </div>
+          <div class="p-3.5 space-y-2.5 text-xs">
+            ${sel.ftsHits.map((h) => `
+              <div class="flex items-start gap-2.5">
+                <button type="button" data-open-source="${esc(h.ref)}" class="cite-pill shrink-0">[${h.marker}] ${esc(h.ref)}</button>
+                <p class="m-0 text-ds-muted leading-relaxed">${esc(h.snippet)}</p>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Span 2: Citation Verification -->
+        <div class="rounded-xl border border-ds-border overflow-hidden">
+          <div class="px-4 py-2.5 bg-ds-subtle border-b border-ds-border flex items-center justify-between text-xs font-semibold">
+            <span>Citation Verification</span>
+            <span class="font-mono ${sel.hallucinatedBlocked > 0 ? 'text-rose-600' : 'text-emerald-600'}">${sel.spans.cite}ms · ${sel.hallucinatedBlocked > 0 ? `${sel.hallucinatedBlocked} Blocked` : '100% Grounded'}</span>
+          </div>
+          <div class="p-3.5 space-y-2 text-xs">
+            ${sel.citeChecks.map((c) => `
+              <div class="flex items-center gap-2">
+                <span class="font-mono font-semibold px-1.5 py-0.5 rounded ${c.status === 'Verified' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}">
+                  ${c.status === 'Verified' ? '✓' : '✕'} [${c.marker}]
+                </span>
+                <span class="text-ds-ink">${esc(c.detail)}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDatasets() {
+      const ds = state.datasets.find((d) => d.id === state.activeDatasetId) || state.datasets[0];
+
+      $('dataset-pills').innerHTML = state.datasets.map((d) => {
+        const active = d.id === ds.id;
+        return `
+          <button type="button" data-select-ds="${d.id}" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border text-xs font-semibold transition card-shadow ${
+            active ? 'bg-white border-ds-blue text-ds-blue' : 'bg-white border-ds-border text-ds-muted hover:text-ds-ink'
+          }">
+            <i data-lucide="table-2" class="w-3.5 h-3.5"></i>
+            <span>${esc(d.name)}</span>
+            <span class="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-ds-canvas text-ds-muted">${d.cases.length}</span>
+          </button>
+        `;
+      }).join('') + `
+        <button type="button" id="btn-new-dataset" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-dashed border-ds-borderStrong text-xs font-medium text-ds-muted hover:text-ds-blue hover:border-ds-blue transition">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          <span>New Dataset</span>
+        </button>
+      `;
+
+      // Type counts
+      const factN = ds.cases.filter((c) => c.type === 'Fact').length;
+      const crossN = ds.cases.filter((c) => c.type === 'Cross-Doc').length;
+      const trapN = ds.cases.filter((c) => c.type === 'Trap').length;
+      $('dataset-type-summary').innerHTML = `
+        <span class="px-2 py-0.5 rounded-md bg-ds-canvas text-ds-ink font-medium">${ds.cases.length} cases</span>
+        <span class="px-2 py-0.5 rounded-md bg-ds-blueSoft text-ds-blue font-medium">${factN} Fact</span>
+        <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-medium">${crossN} Cross-Doc</span>
+        <span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 font-medium">${trapN} Trap</span>
+      `;
+
+      document.querySelectorAll('.ds-filter-btn').forEach((btn) => {
+        const active = btn.dataset.dsFilter === state.dsTypeFilter;
+        btn.className = `ds-filter-btn px-2.5 py-1 rounded-md font-medium transition ${active ? 'bg-white text-ds-blue shadow-sm' : 'text-ds-muted hover:text-ds-ink'}`;
+      });
+
+      const q = state.dsSearch.trim().toLowerCase();
+      const filtered = ds.cases.filter((c) => {
+        if (state.dsTypeFilter !== 'all' && c.type !== state.dsTypeFilter) return false;
+        if (q && !`${c.code} ${c.question} ${c.source} ${c.keywords}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      $('dataset-table-body').innerHTML = filtered.map((c) => {
+        const typeCls =
+          c.type === 'Fact' ? 'bg-ds-blueSoft text-ds-blue' :
+          c.type === 'Cross-Doc' ? 'bg-indigo-50 text-indigo-700' :
+          'bg-amber-50 text-amber-700';
+        const behCls = c.behavior === 'Answer' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700';
+        return `
+          <tr class="hover:bg-ds-blueSoft/30 transition group">
+            <td class="py-3 px-4 whitespace-nowrap">
+              <span class="font-mono text-ds-muted mr-2">${c.code}</span>
+              <span class="text-[11px] font-semibold px-2 py-0.5 rounded-md ${typeCls}">${c.type}</span>
+            </td>
+            <td class="py-3 px-4 font-medium text-ds-ink">${esc(c.question)}</td>
+            <td class="py-3 px-4 font-mono text-[11px] text-ds-muted whitespace-nowrap">${esc(c.source)}</td>
+            <td class="py-3 px-4 text-ds-muted">${esc(c.keywords)}</td>
+            <td class="py-3 px-4 whitespace-nowrap">
+              <span class="text-[11px] font-semibold px-2 py-0.5 rounded-md ${behCls}">${c.behavior}</span>
+            </td>
+            <td class="py-3 px-4 text-right whitespace-nowrap">
+              <button type="button" data-edit-case="${c.id}" class="text-ds-muted hover:text-ds-blue mr-2 font-medium">Edit</button>
+              <button type="button" data-del-case="${c.id}" class="text-ds-faint hover:text-rose-600 font-medium">Delete</button>
+            </td>
+          </tr>
+        `;
+      }).join('') || `<tr><td colspan="6" class="py-8 text-center text-xs text-ds-faint">暂无匹配的评测题</td></tr>`;
+
+      $('dataset-footer-count').textContent = `Showing ${filtered.length} of ${ds.cases.length} cases`;
+    }
+
+    function openSourceDrawer(refKey) {
+      const doc = SOURCE_DOCS[refKey] || SOURCE_DOCS['SLA.docx §2.1'];
+      $('drawer-doc-title').textContent = doc.title;
+      $('drawer-sec-badge').textContent = doc.section;
+      $('drawer-body').innerHTML = `
+        <div class="rounded-xl border border-ds-border overflow-hidden">
+          <div class="px-4 py-2.5 bg-ds-subtle border-b border-ds-border text-xs font-bold text-ds-ink">${esc(doc.heading)}</div>
+          <div class="py-2 text-xs leading-7">
+            ${doc.lines.map((l) => `
+              <div class="flex items-start gap-3 px-4 py-1 ${l.hl ? 'line-highlight text-ds-ink font-medium' : 'text-ds-muted'}">
+                <span class="w-6 text-right font-mono text-[11px] ${l.hl ? 'text-ds-blue font-bold' : 'text-ds-faint'} select-none">${l.n}</span>
+                <p class="m-0 flex-1">${esc(l.text)}</p>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+      $('source-drawer-backdrop').classList.remove('hidden');
+      $('source-drawer').classList.remove('translate-x-full');
+      lucide.createIcons();
+    }
+
+    function closeSourceDrawer() {
+      $('source-drawer-backdrop').classList.add('hidden');
+      $('source-drawer').classList.add('translate-x-full');
+    }
+
+    function renderAll() {
+      renderTabs();
+      renderBenchmarks();
+      renderTraces();
+      renderDatasets();
+      lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 4. EVENT HANDLERS
+    // =========================================================================
+    document.addEventListener('click', (e) => {
+      const navBtn = e.target.closest('.nav-tab-btn');
+      if (navBtn) {
+        state.activeTab = navBtn.dataset.navTab;
+        renderAll();
+        return;
+      }
+
+      const cFilter = e.target.closest('.case-filter-btn');
+      if (cFilter) {
+        state.caseFilter = cFilter.dataset.caseFilter;
+        renderBenchmarks();
+        lucide.createIcons();
+        return;
+      }
+
+      const selCase = e.target.closest('[data-select-case]');
+      if (selCase) {
+        state.selectedCaseId = selCase.dataset.selectCase;
+        renderBenchmarks();
+        lucide.createIcons();
+        return;
+      }
+
+      const openSrc = e.target.closest('[data-open-source]');
+      if (openSrc) {
+        openSourceDrawer(openSrc.dataset.openSource);
+        return;
+      }
+
+      const tType = e.target.closest('.trace-type-btn');
+      if (tType) {
+        state.traceTypeFilter = tType.dataset.traceType;
+        renderTraces();
+        lucide.createIcons();
+        return;
+      }
+
+      const selTrace = e.target.closest('[data-select-trace]');
+      if (selTrace) {
+        state.selectedTraceId = selTrace.dataset.selectTrace;
+        renderTraces();
+        lucide.createIcons();
+        return;
+      }
+
+      // Flywheel: Convert Trace -> Eval Case
+      const convBtn = e.target.closest('[data-convert-trace]');
+      if (convBtn) {
+        const tr = state.traces.find((t) => t.id === convBtn.dataset.convertTrace);
+        if (tr) {
+          const ds = state.datasets[0];
+          const nextNum = String(ds.cases.length + 10).padStart(2, '0');
+          ds.cases.unshift({
+            id: 'dc_' + Date.now(),
+            code: `#${nextNum}`,
+            type: 'Cross-Doc',
+            question: tr.query,
+            source: tr.ftsHits.map((h) => h.ref).join(', ') || 'Auto-captured',
+            keywords: 'Verified from Trace #' + tr.id,
+            behavior: 'Answer'
+          });
+          state.activeDatasetId = ds.id;
+          state.activeTab = 'datasets';
+          renderAll();
+          showToast(`已将 Trace #${tr.id} 沉淀为评测用例（${ds.name}）`);
+        }
+        return;
+      }
+
+      const dsPill = e.target.closest('[data-select-ds]');
+      if (dsPill) {
+        state.activeDatasetId = dsPill.dataset.selectDs;
+        renderDatasets();
+        lucide.createIcons();
+        return;
+      }
+
+      if (e.target.closest('#btn-new-dataset')) {
+        const idx = state.datasets.length + 1;
+        const newDs = { id: 'ds_custom_' + Date.now(), name: `Custom_Suite_${idx}`, cases: [] };
+        state.datasets.push(newDs);
+        state.activeDatasetId = newDs.id;
+        renderDatasets();
+        lucide.createIcons();
+        showToast(`已新建空题库 ${newDs.name}`);
+        return;
+      }
+
+      const dsF = e.target.closest('.ds-filter-btn');
+      if (dsF) {
+        state.dsTypeFilter = dsF.dataset.dsFilter;
+        renderDatasets();
+        lucide.createIcons();
+        return;
+      }
+
+      const editBtn = e.target.closest('[data-edit-case]');
+      if (editBtn) {
+        const ds = state.datasets.find((d) => d.id === state.activeDatasetId);
+        const c = ds && ds.cases.find((x) => x.id === editBtn.dataset.editCase);
+        if (c) {
+          $('modal-case-title').textContent = `编辑评测题 ${c.code}`;
+          $('case-edit-id').value = c.id;
+          $('case-type').value = c.type;
+          $('case-behavior').value = c.behavior;
+          $('case-question').value = c.question;
+          $('case-source').value = c.source;
+          $('case-keywords').value = c.keywords;
+          $('modal-case').classList.remove('hidden');
+        }
+        return;
+      }
+
+      const delBtn = e.target.closest('[data-del-case]');
+      if (delBtn) {
+        const ds = state.datasets.find((d) => d.id === state.activeDatasetId);
+        if (ds) {
+          ds.cases = ds.cases.filter((x) => x.id !== delBtn.dataset.delCase);
+          renderDatasets();
+          lucide.createIcons();
+          showToast('已删除该评测题');
+        }
+        return;
+      }
+    });
+
+    // Inputs & Direct buttons
+    $('btn-back-workspace').addEventListener('click', () => showToast('返回主工作台（/）'));
+    $('kb-selector').addEventListener('change', (e) => {
+      state.activeKb = e.target.value;
+      showToast(`已切换评测知识库：${e.target.options[e.target.selectedIndex].text}`);
+    });
+    $('btn-toggle-compare').addEventListener('click', () => {
+      const targetMode = state.compareMode ? 'single' : 'compare';
+      const found = state.runs.find((r) => r.mode === targetMode);
+      if (found) {
+        state.activeRunId = found.id;
+        state.caseFilter = 'all';
+        renderBenchmarks();
+        lucide.createIcons();
+        showToast(targetMode === 'compare' ? '已切换至双模型对比 PK 视图' : '已切换至单模型评测视图');
+      }
+    });
+    $('bench-run-selector').addEventListener('change', (e) => {
+      state.activeRunId = e.target.value;
+      renderBenchmarks();
+      lucide.createIcons();
+    });
+    $('bench-case-search').addEventListener('input', (e) => { state.caseSearch = e.target.value; renderBenchmarks(); lucide.createIcons(); });
+    $('btn-trace-flagged').addEventListener('click', () => { state.traceFlaggedOnly = !state.traceFlaggedOnly; renderTraces(); lucide.createIcons(); });
+    $('trace-search-input').addEventListener('input', (e) => { state.traceSearch = e.target.value; renderTraces(); lucide.createIcons(); });
+    $('dataset-search-input').addEventListener('input', (e) => { state.dsSearch = e.target.value; renderDatasets(); lucide.createIcons(); });
+
+    $('btn-close-drawer').addEventListener('click', closeSourceDrawer);
+    $('source-drawer-backdrop').addEventListener('click', closeSourceDrawer);
+
+    // Run Eval Modal + Simulated SSE Progress
+    $('btn-open-run-modal').addEventListener('click', () => {
+      $('run-dataset-select').innerHTML = state.datasets.map((d) => `<option value="${d.id}">${esc(d.name)} (${d.cases.length} cases)</option>`).join('');
+      $('modal-run-eval').classList.remove('hidden');
+    });
+    $('btn-close-run-modal').addEventListener('click', () => $('modal-run-eval').classList.add('hidden'));
+    $('btn-cancel-run-modal').addEventListener('click', () => $('modal-run-eval').classList.add('hidden'));
+
+    $('form-run-eval').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ds = state.datasets.find((d) => d.id === $('run-dataset-select').value) || state.datasets[0];
+      const modelA = $('run-model-a').value;
+      const modelB = $('run-model-b').value;
+      $('modal-run-eval').classList.add('hidden');
+
+      state.activeTab = 'benchmarks';
+      renderTabs();
+
+      const banner = $('sse-progress-banner');
+      banner.classList.remove('hidden');
+      $('sse-progress-title').textContent = `SSE 评测执行中：${modelA} vs ${modelB}（${ds.name}）`;
+
+      const steps = [20, 45, 72, 90, 100];
+      for (const pct of steps) {
+        $('sse-progress-bar').style.width = `${pct}%`;
+        $('sse-progress-pct').textContent = `${pct}%`;
+        $('sse-progress-sub').textContent = pct < 50 ? 'Layer 1 · SQLite FTS5 召回与排序校验...' : 'Layer 2 · Agent E2E 推理与 [Sn] 引用无幻觉检测...';
+        await new Promise((r) => setTimeout(r, 320));
+      }
+
+      const newId = 'run_' + (14 + state.runs.length);
+      const isCmp = !!modelB;
+      const tmplRun = state.runs.find((r) => r.mode === (isCmp ? 'compare' : 'single')) || state.runs[0];
+      const cloneItems = JSON.parse(JSON.stringify(tmplRun.items));
+      state.runs.unshift({
+        id: newId,
+        mode: isCmp ? 'compare' : 'single',
+        label: isCmp ? `Run #${12 + state.runs.length} · ${modelA} vs ${modelB}` : `Run #${12 + state.runs.length} · ${modelA} · 单模型`,
+        datasetName: ds.name,
+        modelA,
+        modelB,
+        createdAt: '刚刚',
+        metrics: isCmp
+          ? { groundedA: 99.1, groundedB: 93.4, factA: 95.5, factB: 87.0, trapA: 100.0, trapB: 85.0, hitRate: 97.2, ftsMs: 12, baseHitRate: 92.4, baseFtsMs: 28 }
+          : { passRate: 90.0, passedN: 5, totalN: 6, passDelta: '+6.7% vs #13', groundedA: 98.4, blockedN: 0, factA: 94.0, missedFactsN: 1, hitRate: 97.2, ftsMs: 12, p95Ms: 19 },
+        items: cloneItems
+      });
+      state.activeRunId = newId;
+      banner.classList.add('hidden');
+      renderAll();
+      showToast(`评测完成：已生成 ${state.runs[0].label}`);
+    });
+
+    // AI Auto-Generate Cases
+    $('btn-ai-gen-cases').addEventListener('click', () => {
+      const ds = state.datasets.find((d) => d.id === state.activeDatasetId) || state.datasets[0];
+      const base = ds.cases.length + 10;
+      ds.cases.unshift(
+        { id: 'ai_1_' + Date.now(), code: `#${base + 2}`, type: 'Trap', question: 'Does the SLA cover force majeure natural disasters?', source: 'None (Unanswerable)', keywords: 'Must refuse honestly', behavior: 'Refusal' },
+        { id: 'ai_2_' + Date.now(), code: `#${base + 1}`, type: 'Cross-Doc', question: 'Do health check endpoints bypass the 500 QPS hard cap?', source: 'Spec_v2.pdf §2', keywords: '/v2/health, exempt', behavior: 'Answer' },
+        { id: 'ai_3_' + Date.now(), code: `#${base}`, type: 'Fact', question: 'What P99 latency ceiling is guaranteed at 800 QPS?', source: 'SLA.docx §2.1', keywords: '<= 120ms, 15 minutes', behavior: 'Answer' }
+      );
+      renderDatasets();
+      lucide.createIcons();
+      showToast('已基于当前库自然章节自动生成 3 道评测题（Fact / Cross-Doc / Trap）');
+    });
+
+    // Export / Import JSON
+    $('btn-export-json').addEventListener('click', () => {
+      const ds = state.datasets.find((d) => d.id === state.activeDatasetId) || state.datasets[0];
+      const blob = new Blob([JSON.stringify(ds, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${ds.name}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`已导出 ${ds.name}.json`);
+    });
+
+    $('btn-import-json').addEventListener('click', () => {
+      showToast('开发参考：此处接入标准 EvalDataset JSON 文件导入校验');
+    });
+
+    // Add / Edit Case Modal
+    $('btn-add-case').addEventListener('click', () => {
+      $('modal-case-title').textContent = '新增评测题';
+      $('case-edit-id').value = '';
+      $('case-type').value = 'Fact';
+      $('case-behavior').value = 'Answer';
+      $('case-question').value = '';
+      $('case-source').value = '';
+      $('case-keywords').value = '';
+      $('modal-case').classList.remove('hidden');
+    });
+    $('btn-close-case-modal').addEventListener('click', () => $('modal-case').classList.add('hidden'));
+    $('btn-cancel-case-modal').addEventListener('click', () => $('modal-case').classList.add('hidden'));
+
+    $('form-case').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const ds = state.datasets.find((d) => d.id === state.activeDatasetId) || state.datasets[0];
+      const editId = $('case-edit-id').value;
+      const payload = {
+        type: $('case-type').value,
+        behavior: $('case-behavior').value,
+        question: $('case-question').value.trim(),
+        source: $('case-source').value.trim() || 'None',
+        keywords: $('case-keywords').value.trim() || '-'
+      };
+      if (editId) {
+        const idx = ds.cases.findIndex((c) => c.id === editId);
+        if (idx >= 0) ds.cases[idx] = { ...ds.cases[idx], ...payload };
+        showToast('已更新评测题');
+      } else {
+        const num = String(ds.cases.length + 10).padStart(2, '0');
+        ds.cases.push({ id: 'dc_' + Date.now(), code: `#${num}`, ...payload });
+        showToast('已新增评测题');
+      }
+      $('modal-case').classList.add('hidden');
+      renderDatasets();
+      lucide.createIcons();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeSourceDrawer();
+        $('modal-run-eval').classList.add('hidden');
+        $('modal-case').classList.add('hidden');
+      }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>
