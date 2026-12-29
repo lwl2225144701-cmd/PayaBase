@@ -206,7 +206,10 @@ func TestRunnerToolPathMultiRoundAndDedup(t *testing.T) {
 	if len(res.Citations) != 2 || res.Citations[0].Marker != "S1" || res.Citations[1].Marker != "S3" {
 		t.Errorf("expected verified [S1] & [S3] (with [S88] dropped), got %+v", res.Citations)
 	}
-	if len(eventTypes) == 0 || eventTypes[0] != "tool_start" || eventTypes[len(eventTypes)-1] != "citations" {
+	if len(eventTypes) < 3 || eventTypes[0] != "scope" || eventTypes[1] != "tool_start" || eventTypes[len(eventTypes)-1] != "citations" {
 		t.Errorf("unexpected event sequence: %v", eventTypes)
+	}
+	if res.ScopeMeta == nil || res.ScopeMeta.ScopedDocs != 1 || res.ScopeMeta.TotalDocs != 1 {
+		t.Errorf("unexpected scope meta: %+v", res.ScopeMeta)
 	}
 }

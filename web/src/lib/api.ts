@@ -4,11 +4,16 @@ import type {
   Citation,
   ConnectionTestResult,
   Conversation,
+  Deliverable,
+  DeliverableKind,
+  DeliverablesListResponse,
+  DeliverableStreamCallbacks,
   DocSection,
   DocumentItem,
   KnowledgeBase,
   ModelFormPayload,
   ModelView,
+  ScopeMeta,
   SearchResponse,
   ToolTraceItem,
 } from "@/types";
@@ -51,7 +56,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ? { "Content-Type": "application/json" }
       : undefined
   );
-  const resp = await fetch(path, { ...init, headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) } });
+  const resp = await fetch(path, {
+    ...init,
+    headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
+  });
 
   const text = await resp.text();
   let parsed: { data?: T; error?: string } = {};
@@ -68,6 +76,58 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new APIError(resp.status, parsed.error || `请求失败 (HTTP ${resp.status})`);
   }
   return parsed.data as T;
+}
+
+async function consumeSSE(
+  resp: Response,
+  onEvent: (eventName: string, data: unknown) => void
+): Promise<void> {
+  if (!resp.body) {
+    throw new Error("浏览器不支持流式响应");
+  }
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let currentEvent = "message";
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.replace(/\r$/, "");
+    if (line === "") {
+      currentEvent = "message";
+      return;
+    }
+    if (line.startsWith("event:")) {
+      currentEvent = line.slice(6).trim();
+      return;
+    }
+    if (!line.startsWith("data:")) return;
+    const dataStr = line.slice(5).trim();
+    if (!dataStr) return;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(dataStr);
+    } catch {
+      return;
+    }
+    onEvent(currentEvent, parsed);
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) processLine(line);
+    }
+    if (buffer.trim()) {
+      for (const line of buffer.split("\n")) processLine(line);
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export const api = {
@@ -132,6 +192,74 @@ export const api = {
       body: JSON.stringify({ query, limit, doc_id: docId }),
     }),
 
+  // ===== Studio Deliverables =====
+  listDeliverables: (kbId: string, docIds?: string[]) => {
+    const qs =
+      docIds && docIds.length > 0 ? `?doc_ids=${encodeURIComponent(docIds.join(","))}` : "";
+    return request<DeliverablesListResponse>(
+      `/api/kbs/${encodeURIComponent(kbId)}/deliverables${qs}`
+    );
+  },
+
+  deleteDeliverable: (kbId: string, kind: DeliverableKind) =>
+    request<{ deleted: string }>(
+      `/api/kbs/${encodeURIComponent(kbId)}/deliverables/${encodeURIComponent(kind)}`,
+      { method: "DELETE" }
+    ),
+
+  generateDeliverableStream: async (
+    kbId: string,
+    kind: DeliverableKind,
+    payload: { doc_ids?: string[]; model_id?: string; instruction?: string },
+    callbacks: DeliverableStreamCallbacks,
+    signal?: AbortSignal
+  ): Promise<void> => {
+    const resp = await fetch(
+      `/api/kbs/${encodeURIComponent(kbId)}/deliverables/${encodeURIComponent(kind)}/generate`,
+      {
+        method: "POST",
+        headers: authHeaders({
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        }),
+        body: JSON.stringify(payload),
+        signal,
+      }
+    );
+
+    if (!resp.ok) {
+      let msg = `生成失败 (HTTP ${resp.status})`;
+      try {
+        const errObj = (await resp.json()) as { error?: string };
+        if (errObj.error) msg = errObj.error;
+      } catch {
+        // ignore
+      }
+      throw new APIError(resp.status, msg);
+    }
+
+    await consumeSSE(resp, (event, parsed) => {
+      switch (event) {
+        case "scope":
+          callbacks.onScope?.(parsed as ScopeMeta);
+          break;
+        case "progress": {
+          const obj = parsed as { chars?: number };
+          callbacks.onProgress?.(obj.chars ?? 0);
+          break;
+        }
+        case "deliverable":
+          callbacks.onDeliverable?.(parsed as Deliverable);
+          break;
+        case "error": {
+          const obj = parsed as { message?: string };
+          callbacks.onError?.(obj.message ?? "生成成品时发生错误");
+          break;
+        }
+      }
+    });
+  },
+
   // ===== Models =====
   listModels: () => request<ModelView[]>("/api/models"),
   createModel: (payload: ModelFormPayload) =>
@@ -157,7 +285,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  // ===== Conversations & Streaming Chat =====
+  // ===== Conversations & Streaming Chat (Ask Tab) =====
   listConversations: () => request<Conversation[]>("/api/conversations"),
   createConversation: (payload: { title?: string; kb_id?: string; model_id?: string }) =>
     request<Conversation>("/api/conversations", {
@@ -183,7 +311,7 @@ export const api = {
 
   streamChat: async (
     convId: string,
-    payload: { message: string; kb_id?: string; model_id?: string },
+    payload: { message: string; kb_id?: string; doc_ids?: string[]; model_id?: string },
     callbacks: ChatStreamCallbacks,
     signal?: AbortSignal
   ): Promise<void> => {
@@ -200,94 +328,48 @@ export const api = {
         const errObj = (await resp.json()) as { error?: string };
         if (errObj.error) msg = errObj.error;
       } catch {
-        // ignore non-JSON error
+        // ignore
       }
       throw new APIError(resp.status, msg);
     }
 
-    if (!resp.body) {
-      throw new Error("浏览器不支持流式响应");
-    }
-
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-    let currentEvent = "message";
-
-    const processLine = (rawLine: string) => {
-      const line = rawLine.replace(/\r$/, "");
-      if (line === "") {
-        currentEvent = "message";
-        return;
-      }
-      if (line.startsWith("event:")) {
-        currentEvent = line.slice(6).trim();
-        return;
-      }
-      if (!line.startsWith("data:")) {
-        return;
-      }
-      const dataStr = line.slice(5).trim();
-      if (!dataStr) return;
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(dataStr);
-      } catch {
-        return;
-      }
-
-      switch (currentEvent) {
+    await consumeSSE(resp, (event, parsed) => {
+      switch (event) {
+        case "scope":
+          callbacks.onScope?.(parsed as ScopeMeta);
+          break;
         case "tool_start": {
           const obj = parsed as { tool?: string; args?: string };
           callbacks.onToolStart?.(obj.tool ?? "", obj.args ?? "");
           break;
         }
-        case "tool_end": {
+        case "tool_end":
           callbacks.onToolEnd?.(parsed as ToolTraceItem);
           break;
-        }
         case "delta": {
           const obj = parsed as { content?: string };
           if (obj.content) callbacks.onDelta?.(obj.content);
           break;
         }
-        case "citations": {
+        case "citations":
           callbacks.onCitations?.(Array.isArray(parsed) ? (parsed as Citation[]) : []);
           break;
-        }
-        case "done": {
+        case "done":
           callbacks.onDone?.(
-            parsed as { message_id: string; latency_ms: number; fast_path: boolean }
+            parsed as {
+              message_id: string;
+              latency_ms: number;
+              fast_path: boolean;
+              scope_meta?: ScopeMeta;
+            }
           );
           break;
-        }
         case "error": {
           const obj = parsed as { message?: string };
           callbacks.onError?.(obj.message ?? "生成回答时发生错误");
           break;
         }
       }
-    };
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          processLine(line);
-        }
-      }
-      if (buffer.trim()) {
-        for (const line of buffer.split("\n")) {
-          processLine(line);
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    });
   },
 };

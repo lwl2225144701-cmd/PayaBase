@@ -28,6 +28,7 @@ type EmitFunc func(Event) error
 // RunRequest carries inputs for a single user chat turn.
 type RunRequest struct {
 	KBID      string
+	DocIDs    []string
 	ModelCfg  llm.ModelConfig
 	History   []db.Message
 	UserQuery string
@@ -39,6 +40,7 @@ type RunResult struct {
 	Answer    string
 	Citations []db.Citation
 	ToolTrace []db.ToolTraceItem
+	ScopeMeta *db.ScopeMeta
 	LatencyMS int64
 	FastPath  bool
 }
@@ -80,39 +82,79 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, emit EmitFunc) (*RunRe
 	var tools []llm.ToolDef
 	var toolbox *ToolBox
 	fastPath := false
+	var scopeMeta *db.ScopeMeta
+	explicitScope := len(req.DocIDs) > 0
 
 	if req.KBID != "" {
 		kb, err := r.store.GetKB(ctx, req.KBID)
 		if err == nil && kb.DocCount > 0 {
-			docs, err := r.store.ListDocuments(ctx, kb.ID, "")
+			loadStart := time.Now()
+			allDocs, err := r.store.ListDocuments(ctx, kb.ID, "")
 			if err != nil {
 				return nil, fmt.Errorf("load kb docs: %w", err)
 			}
-			data := PromptData{
-				KBName:         kb.Name,
-				DocCount:       kb.DocCount,
-				TotalChars:     kb.TotalChars,
-				OutlineSummary: BuildOutlineSummary(docs),
-			}
-
-			if ShouldUseFastPath(kb.TotalChars, historyChars) {
-				sections, err := r.store.GetAllKBSectionsForFastPath(ctx, kb.ID)
-				if err != nil {
-					return nil, fmt.Errorf("load fast path sections: %w", err)
+			scopedDocs := db.FilterDocsByIDs(allDocs, req.DocIDs)
+			if len(scopedDocs) > 0 {
+				scopedChars := 0
+				scopedIDs := make([]string, 0, len(scopedDocs))
+				scopedTitles := make([]string, 0, len(scopedDocs))
+				for _, d := range scopedDocs {
+					scopedChars += d.CharCount
+					scopedIDs = append(scopedIDs, d.ID)
+					scopedTitles = append(scopedTitles, d.Title)
 				}
-				data.FullContent = BuildFastPathContent(sections, registry)
-				fastPath = true
-				tools = nil // Omit tool definitions completely in Fast Path!
-			} else {
-				toolbox = NewToolBox(r.store, kb.ID, registry)
-				tools = toolbox.Definitions()
-			}
 
-			rendered, err := RenderKBSystemPrompt(data)
-			if err != nil {
-				return nil, fmt.Errorf("render system prompt: %w", err)
+				data := PromptData{
+					KBName:         kb.Name,
+					DocCount:       len(scopedDocs),
+					TotalChars:     scopedChars,
+					OutlineSummary: BuildOutlineSummary(scopedDocs),
+				}
+
+				if ShouldUseFastPath(scopedChars, historyChars) {
+					var filterIDs []string
+					if explicitScope {
+						filterIDs = scopedIDs
+					}
+					sections, err := r.store.GetKBSectionsForFastPathScoped(ctx, kb.ID, filterIDs)
+					if err != nil {
+						return nil, fmt.Errorf("load fast path sections: %w", err)
+					}
+					data.FullContent = BuildFastPathContent(sections, registry)
+					fastPath = true
+					tools = nil // Omit tool definitions completely in Fast Path!
+					scopeMeta = &db.ScopeMeta{
+						ScopedDocs:      len(scopedDocs),
+						TotalDocs:       len(allDocs),
+						ScopedDocIDs:    scopedIDs,
+						ScopedDocTitles: scopedTitles,
+						FTSMS:           time.Since(loadStart).Milliseconds(),
+						FastPath:        true,
+					}
+				} else {
+					toolbox = NewToolBox(r.store, kb.ID, registry)
+					if explicitScope {
+						toolbox.WithDocIDs(scopedIDs)
+					}
+					tools = toolbox.Definitions()
+					scopeMeta = &db.ScopeMeta{
+						ScopedDocs:      len(scopedDocs),
+						TotalDocs:       len(allDocs),
+						ScopedDocIDs:    scopedIDs,
+						ScopedDocTitles: scopedTitles,
+						FTSMS:           time.Since(loadStart).Milliseconds(),
+						FastPath:        false,
+					}
+				}
+
+				_ = emit(Event{Type: "scope", Data: scopeMeta})
+
+				rendered, err := RenderKBSystemPrompt(data)
+				if err != nil {
+					return nil, fmt.Errorf("render system prompt: %w", err)
+				}
+				systemPrompt = rendered
 			}
-			systemPrompt = rendered
 		}
 	}
 
@@ -227,6 +269,18 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, emit EmitFunc) (*RunRe
 
 	answer := strings.TrimSpace(finalAnswer.String())
 	citations := registry.ExtractUsed(answer)
+
+	if scopeMeta != nil && toolbox != nil {
+		scopeMeta.FTSMS += toolbox.FTSMS()
+		accessedIDs, accessedTitles := toolbox.AccessedDocs()
+		if !explicitScope && len(accessedIDs) > 0 {
+			scopeMeta.ScopedDocs = len(accessedIDs)
+			scopeMeta.ScopedDocIDs = accessedIDs
+			scopeMeta.ScopedDocTitles = accessedTitles
+		}
+		_ = emit(Event{Type: "scope", Data: scopeMeta})
+	}
+
 	if err := emit(Event{Type: "citations", Data: citations}); err != nil {
 		return nil, err
 	}
@@ -239,6 +293,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, emit EmitFunc) (*RunRe
 		Answer:    answer,
 		Citations: citations,
 		ToolTrace: toolTrace,
+		ScopeMeta: scopeMeta,
 		LatencyMS: time.Since(start).Milliseconds(),
 		FastPath:  fastPath,
 	}, nil

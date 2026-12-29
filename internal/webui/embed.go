@@ -35,8 +35,15 @@ func Handler() http.Handler {
 		}
 
 		if info, err := fs.Stat(sub, cleanPath); err == nil && !info.IsDir() {
-			if strings.HasPrefix(cleanPath, "assets/") {
+			switch {
+			case strings.HasPrefix(cleanPath, "assets/"):
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			case cleanPath == "sw.js":
+				w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-cache")
+			case cleanPath == "manifest.webmanifest":
+				w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-cache")
 			}
 			fileServer.ServeHTTP(w, r)
 			return

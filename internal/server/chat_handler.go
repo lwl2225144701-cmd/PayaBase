@@ -28,9 +28,10 @@ type updateConvRequest struct {
 }
 
 type chatRequest struct {
-	Message string `json:"message"`
-	KBID    string `json:"kb_id"`
-	ModelID string `json:"model_id"`
+	Message string   `json:"message"`
+	KBID    string   `json:"kb_id"`
+	DocIDs  []string `json:"doc_ids"`
+	ModelID string   `json:"model_id"`
 }
 
 func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request) {
@@ -250,6 +251,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 
 	result, runErr := s.agent.Run(r.Context(), agent.RunRequest{
 		KBID:      effectiveKB,
+		DocIDs:    req.DocIDs,
 		ModelCfg:  modelCfg,
 		History:   history,
 		UserQuery: userMsg,
@@ -285,6 +287,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		Content:        result.Answer,
 		ToolTrace:      result.ToolTrace,
 		Citations:      result.Citations,
+		ScopeMeta:      result.ScopeMeta,
 		LatencyMS:      result.LatencyMS,
 	}); err != nil {
 		s.logger.Error("save assistant message failed", "conv_id", conv.ID, "err", err)
@@ -294,6 +297,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		"message_id": msgID,
 		"latency_ms": result.LatencyMS,
 		"fast_path":  result.FastPath,
+		"scope_meta": result.ScopeMeta,
 	})
 }
 

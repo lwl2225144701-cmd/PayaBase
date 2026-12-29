@@ -42,7 +42,41 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
 
+	if err := runMigrations(sqlDB); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("run migrations: %w", err)
+	}
+
 	return &Store{db: sqlDB}, nil
+}
+
+func runMigrations(sqlDB *sql.DB) error {
+	// Idempotently add scope_meta_json to pre-existing messages tables.
+	rows, err := sqlDB.Query(`PRAGMA table_info(messages)`)
+	if err != nil {
+		return err
+	}
+	hasScopeMeta := false
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if scanErr := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); scanErr == nil {
+			if name == "scope_meta_json" {
+				hasScopeMeta = true
+			}
+		}
+	}
+	_ = rows.Close()
+
+	if !hasScopeMeta {
+		if _, err := sqlDB.Exec(`ALTER TABLE messages ADD COLUMN scope_meta_json TEXT NOT NULL DEFAULT '{}'`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func buildDSN(path string) string {

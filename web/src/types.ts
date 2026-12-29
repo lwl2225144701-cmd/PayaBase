@@ -121,6 +121,15 @@ export interface Citation {
   snippet: string;
 }
 
+export interface ScopeMeta {
+  scoped_docs: number;
+  total_docs: number;
+  scoped_doc_ids?: string[];
+  scoped_doc_titles?: string[];
+  fts_ms: number;
+  fast_path: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   conversation_id: string;
@@ -128,16 +137,135 @@ export interface ChatMessage {
   content: string;
   tool_trace: ToolTraceItem[];
   citations: Citation[];
+  scope_meta?: ScopeMeta;
   latency_ms: number;
   created_at: string;
   fast_path?: boolean;
 }
 
 export interface ChatStreamCallbacks {
+  onScope?: (meta: ScopeMeta) => void;
   onToolStart?: (tool: string, args: string) => void;
   onToolEnd?: (item: ToolTraceItem) => void;
   onDelta?: (content: string) => void;
   onCitations?: (citations: Citation[]) => void;
-  onDone?: (meta: { message_id: string; latency_ms: number; fast_path: boolean }) => void;
+  onDone?: (meta: {
+    message_id: string;
+    latency_ms: number;
+    fast_path: boolean;
+    scope_meta?: ScopeMeta;
+  }) => void;
+  onError?: (message: string) => void;
+}
+
+// ==================== Studio Deliverables ====================
+
+export type DeliverableKind =
+  | "conflict_matrix"
+  | "key_rules"
+  | "one_page_brief"
+  | "flashcards";
+
+export type StudioTab = DeliverableKind | "ask";
+
+export interface ConflictMatrixRow {
+  topic: string;
+  values: string[];
+  status: "conflict" | "aligned" | "gap";
+  impact: string;
+}
+
+export interface ConflictMatrixPayload {
+  title: string;
+  summary: string;
+  columns: string[];
+  rows: ConflictMatrixRow[];
+}
+
+export interface KeyRuleItem {
+  rule: string;
+  threshold: string;
+  severity: "must" | "recommended" | "exception";
+  detail: string;
+  exception?: string;
+}
+
+export interface KeyRuleGroup {
+  category: string;
+  rules: KeyRuleItem[];
+}
+
+export interface KeyRulesPayload {
+  title: string;
+  summary: string;
+  groups: KeyRuleGroup[];
+}
+
+export interface BriefMetric {
+  label: string;
+  value: string;
+  citation?: string;
+}
+
+export interface BriefSection {
+  heading: string;
+  bullets: string[];
+}
+
+export interface OnePageBriefPayload {
+  title: string;
+  tldr: string;
+  metrics: BriefMetric[];
+  sections: BriefSection[];
+  risks: string[];
+  next_steps: string[];
+}
+
+export interface FlashcardItem {
+  tag: string;
+  question: string;
+  answer: string;
+  key_point?: string;
+}
+
+export interface FlashcardsPayload {
+  title: string;
+  summary: string;
+  cards: FlashcardItem[];
+}
+
+export interface Deliverable {
+  id: string;
+  kb_id: string;
+  kind: DeliverableKind;
+  title: string;
+  format: "json" | "markdown";
+  content?: unknown;
+  markdown_text: string;
+  citations: Citation[];
+  scoped_doc_ids: string[];
+  scoped_doc_count: number;
+  total_doc_count: number;
+  source_signature: string;
+  is_stale: boolean;
+  fts_ms: number;
+  latency_ms: number;
+  model_label: string;
+  instruction?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeliverablesListResponse {
+  deliverables: Deliverable[];
+  current_signature: string;
+  total_docs: number;
+  in_scope_docs: number;
+}
+
+export interface DeliverableStreamCallbacks {
+  onScope?: (meta: ScopeMeta) => void;
+  onProgress?: (chars: number) => void;
+  onDeliverable?: (d: Deliverable) => void;
   onError?: (message: string) => void;
 }

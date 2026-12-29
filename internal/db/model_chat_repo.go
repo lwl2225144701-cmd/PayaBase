@@ -379,6 +379,12 @@ func (s *Store) AddMessage(ctx context.Context, m *Message) error {
 	if err != nil {
 		return err
 	}
+	scopeJSON := "{}"
+	if m.ScopeMeta != nil {
+		if b, err := json.Marshal(m.ScopeMeta); err == nil {
+			scopeJSON = string(b)
+		}
+	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -387,9 +393,9 @@ func (s *Store) AddMessage(ctx context.Context, m *Message) error {
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO messages (id, conversation_id, role, content, tool_trace_json, citations_json, latency_ms, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, m.ID, m.ConversationID, m.Role, m.Content, string(traceJSON), string(citJSON), m.LatencyMS, now); err != nil {
+		INSERT INTO messages (id, conversation_id, role, content, tool_trace_json, citations_json, scope_meta_json, latency_ms, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, m.ID, m.ConversationID, m.Role, m.Content, string(traceJSON), string(citJSON), scopeJSON, m.LatencyMS, now); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE conversations SET updated_at = ? WHERE id = ?`, now, m.ConversationID); err != nil {
@@ -401,7 +407,7 @@ func (s *Store) AddMessage(ctx context.Context, m *Message) error {
 // ListMessages returns all messages in a conversation in chronological order.
 func (s *Store) ListMessages(ctx context.Context, convID string) ([]Message, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, conversation_id, role, content, tool_trace_json, citations_json, latency_ms, created_at
+		SELECT id, conversation_id, role, content, tool_trace_json, citations_json, scope_meta_json, latency_ms, created_at
 		FROM messages
 		WHERE conversation_id = ?
 		ORDER BY created_at ASC, rowid ASC
@@ -420,7 +426,7 @@ func (s *Store) GetRecentMessages(ctx context.Context, convID string, limit int)
 		limit = 12
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, conversation_id, role, content, tool_trace_json, citations_json, latency_ms, created_at
+		SELECT id, conversation_id, role, content, tool_trace_json, citations_json, scope_meta_json, latency_ms, created_at
 		FROM messages
 		WHERE conversation_id = ?
 		ORDER BY created_at DESC, rowid DESC
@@ -445,15 +451,21 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 	msgs := make([]Message, 0)
 	for rows.Next() {
 		var m Message
-		var traceJSON, citJSON string
+		var traceJSON, citJSON, scopeJSON string
 		if err := rows.Scan(
 			&m.ID, &m.ConversationID, &m.Role, &m.Content,
-			&traceJSON, &citJSON, &m.LatencyMS, &m.CreatedAt,
+			&traceJSON, &citJSON, &scopeJSON, &m.LatencyMS, &m.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(traceJSON), &m.ToolTrace)
 		_ = json.Unmarshal([]byte(citJSON), &m.Citations)
+		if strings.TrimSpace(scopeJSON) != "" && strings.TrimSpace(scopeJSON) != "{}" {
+			var sm ScopeMeta
+			if err := json.Unmarshal([]byte(scopeJSON), &sm); err == nil && (sm.TotalDocs > 0 || sm.ScopedDocs > 0) {
+				m.ScopeMeta = &sm
+			}
+		}
 		if m.ToolTrace == nil {
 			m.ToolTrace = []ToolTraceItem{}
 		}
@@ -468,13 +480,23 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 // GetAllKBSectionsForFastPath loads all sections of a small KB in stable order for direct
 // Fast Path prompt injection.
 func (s *Store) GetAllKBSectionsForFastPath(ctx context.Context, kbID string) ([]FastPathSection, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return s.GetKBSectionsForFastPathScoped(ctx, kbID, nil)
+}
+
+// GetKBSectionsForFastPathScoped loads sections for a KB, optionally restricted to docIDs.
+func (s *Store) GetKBSectionsForFastPathScoped(ctx context.Context, kbID string, docIDs []string) ([]FastPathSection, error) {
+	var b strings.Builder
+	b.WriteString(`
 		SELECT s.doc_id, d.title, s.section_no, s.heading, s.start_line, s.end_line, s.content
 		FROM doc_sections s
 		JOIN documents d ON d.id = s.doc_id
 		WHERE s.kb_id = ?
-		ORDER BY d.created_at ASC, s.section_no ASC
-	`, kbID)
+	`)
+	args := []any{kbID}
+	appendDocIDFilter(&b, &args, dedupeNonEmptyStrings(docIDs))
+	b.WriteString(" ORDER BY d.created_at ASC, s.section_no ASC")
+
+	rows, err := s.db.QueryContext(ctx, b.String(), args...)
 	if err != nil {
 		return nil, err
 	}

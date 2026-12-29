@@ -1,6 +1,9 @@
 package db
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // KnowledgeBase represents a personal knowledge base container.
 type KnowledgeBase struct {
@@ -114,6 +117,16 @@ type Citation struct {
 	Snippet   string `json:"snippet"`
 }
 
+// ScopeMeta records which documents participated in a turn and FTS5 verification timing.
+type ScopeMeta struct {
+	ScopedDocs      int      `json:"scoped_docs"`
+	TotalDocs       int      `json:"total_docs"`
+	ScopedDocIDs    []string `json:"scoped_doc_ids,omitempty"`
+	ScopedDocTitles []string `json:"scoped_doc_titles,omitempty"`
+	FTSMS           int64    `json:"fts_ms"`
+	FastPath        bool     `json:"fast_path"`
+}
+
 // Message represents a persisted user or assistant turn in a conversation.
 type Message struct {
 	ID             string          `json:"id"`
@@ -122,6 +135,7 @@ type Message struct {
 	Content        string          `json:"content"`
 	ToolTrace      []ToolTraceItem `json:"tool_trace"`
 	Citations      []Citation      `json:"citations"`
+	ScopeMeta      *ScopeMeta      `json:"scope_meta,omitempty"`
 	LatencyMS      int64           `json:"latency_ms"`
 	CreatedAt      time.Time       `json:"created_at"`
 }
@@ -135,4 +149,47 @@ type FastPathSection struct {
 	StartLine int
 	EndLine   int
 	Content   string
+}
+
+// DeliverableKind identifies one of the 4 structured studio deliverables.
+type DeliverableKind string
+
+const (
+	DeliverableConflictMatrix DeliverableKind = "conflict_matrix"
+	DeliverableKeyRules       DeliverableKind = "key_rules"
+	DeliverableOnePageBrief   DeliverableKind = "one_page_brief"
+	DeliverableFlashcards     DeliverableKind = "flashcards"
+)
+
+// IsValidDeliverableKind validates a deliverable template identifier.
+func IsValidDeliverableKind(kind string) bool {
+	switch DeliverableKind(kind) {
+	case DeliverableConflictMatrix, DeliverableKeyRules, DeliverableOnePageBrief, DeliverableFlashcards:
+		return true
+	default:
+		return false
+	}
+}
+
+// Deliverable represents a cached verifiable studio output snapshot for a KB.
+type Deliverable struct {
+	ID              string          `json:"id"`
+	KBID            string          `json:"kb_id"`
+	Kind            DeliverableKind `json:"kind"`
+	Title           string          `json:"title"`
+	Format          string          `json:"format"` // json | markdown
+	Content         json.RawMessage `json:"content,omitempty"`
+	MarkdownText    string          `json:"markdown_text"`
+	Citations       []Citation      `json:"citations"`
+	ScopedDocIDs    []string        `json:"scoped_doc_ids"`
+	ScopedDocCount  int             `json:"scoped_doc_count"`
+	TotalDocCount   int             `json:"total_doc_count"`
+	SourceSignature string          `json:"source_signature"`
+	IsStale         bool            `json:"is_stale"`
+	FTSMS           int64           `json:"fts_ms"`
+	LatencyMS       int64           `json:"latency_ms"`
+	ModelLabel      string          `json:"model_label"`
+	Instruction     string          `json:"instruction,omitempty"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
 }

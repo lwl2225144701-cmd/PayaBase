@@ -1,0 +1,452 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  Eye,
+  FileText,
+  Loader2,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import { api } from "@/lib/api";
+import type { DocumentItem, SearchHit } from "@/types";
+import { useToast } from "./Toast";
+
+interface SourcesDrawerProps {
+  open: boolean;
+  kbId: string;
+  kbName: string;
+  docs: DocumentItem[];
+  scopedDocIds: string[]; // empty = all docs in scope
+  uploading: boolean;
+  onClose: () => void;
+  onChangeScope: (nextIds: string[]) => void;
+  onUploadFiles: (files: FileList | File[]) => Promise<void>;
+  onDeleteDoc: (doc: DocumentItem) => Promise<void>;
+  onPreviewSection: (docId: string, docTitle: string, sectionNo?: number) => void;
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function fileBadgeStyle(ext: string): string {
+  switch (ext.toLowerCase()) {
+    case "pdf":
+      return "bg-conflict-soft text-conflict border-conflict-border";
+    case "docx":
+      return "bg-accent-soft text-accent border-accent-border";
+    case "md":
+      return "bg-aligned-soft text-aligned border-aligned-border";
+    default:
+      return "bg-subtle text-ink-secondary border-line";
+  }
+}
+
+export function SourcesDrawer({
+  open,
+  kbId,
+  kbName,
+  docs,
+  scopedDocIds,
+  uploading,
+  onClose,
+  onChangeScope,
+  onUploadFiles,
+  onDeleteDoc,
+  onPreviewSection,
+}: SourcesDrawerProps) {
+  const { toast } = useToast();
+  const [filterMode, setFilterMode] = useState<"files" | "fts">("files");
+  const [query, setQuery] = useState("");
+  const [onlySelected, setOnlySelected] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [deletingId, setDeletingId] = useState("");
+
+  // Instant SQLite FTS5 content search inside drawer
+  const [ftsSearching, setFtsSearching] = useState(false);
+  const [ftsHits, setFtsHits] = useState<SearchHit[]>([]);
+  const [ftsLatency, setFtsLatency] = useState<number | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  const isAllInScope = scopedDocIds.length === 0;
+  const scopedSet = useMemo(() => new Set(scopedDocIds), [scopedDocIds]);
+
+  const isDocChecked = (id: string) => isAllInScope || scopedSet.has(id);
+
+  const toggleDoc = (id: string) => {
+    if (isAllInScope) {
+      // Unchecking one doc from "all" selects all other docs.
+      const rest = docs.map((d) => d.id).filter((x) => x !== id);
+      onChangeScope(rest);
+      return;
+    }
+    if (scopedSet.has(id)) {
+      const next = scopedDocIds.filter((x) => x !== id);
+      // If user unchecks the last doc, don't silently revert to all; keep empty only if explicit or guard
+      if (next.length === 0) {
+        toast("请至少保留一篇参与范围的文档，或点击「全选」", "info");
+        return;
+      }
+      onChangeScope(next);
+    } else {
+      const next = [...scopedDocIds, id];
+      if (next.length >= docs.length) {
+        onChangeScope([]); // All docs selected -> canonical "all"
+      } else {
+        onChangeScope(next);
+      }
+    }
+  };
+
+  const filteredDocs = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return docs.filter((d) => {
+      if (onlySelected && !isDocChecked(d.id)) return false;
+      if (q && !d.title.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [docs, query, onlySelected, isAllInScope, scopedSet]);
+
+  const handleFTSSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = query.trim();
+    if (!q || !kbId) return;
+    setFtsSearching(true);
+    try {
+      const res = await api.searchKB(kbId, q, 15);
+      setFtsHits(res.hits);
+      setFtsLatency(res.latency_ms);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "全文检索失败", "error");
+    } finally {
+      setFtsSearching(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void onUploadFiles(e.dataTransfer.files);
+    }
+  };
+
+  if (!open) return null;
+
+  const inScopeCount = isAllInScope ? docs.length : scopedDocIds.length;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-start bg-black/25 backdrop-blur-[1px]"
+      onClick={onClose}
+    >
+      <aside
+        className="flex h-full w-full max-w-md flex-col border-r border-line bg-surface shadow-float"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-line px-5 py-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-[15px] font-bold text-ink">Sources 资料库</h2>
+              <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">
+                {inScopeCount} / {docs.length} in scope
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-xs text-ink-muted">
+              {kbName} · 勾选范围将同步作用于交付物与 Ask 问答
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-ink-muted transition hover:bg-subtle hover:text-ink"
+            aria-label="关闭资料抽屉"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Upload Dropzone */}
+        <div className="border-b border-line px-5 py-3.5">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".md,.markdown,.txt,.docx,.pdf"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                void onUploadFiles(e.target.files);
+                e.target.value = "";
+              }
+            }}
+          />
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={handleDrop}
+            onClick={() => !uploading && fileInputRef.current?.click()}
+            className={[
+              "flex cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-dashed px-4 py-3 text-xs transition",
+              dragging
+                ? "border-accent bg-accent-soft text-accent"
+                : "border-line-strong bg-subtle/40 text-ink-secondary hover:border-accent hover:bg-accent-soft/40 hover:text-accent",
+            ].join(" ")}
+          >
+            {uploading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                <span>正在同步解析并建 FTS5 索引...</span>
+              </>
+            ) : (
+              <>
+                <Upload className="h-4 w-4 text-accent" />
+                <span>拖拽或点击上传 MD / TXT / DOCX / PDF</span>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Search & Mode Tabs */}
+        <div className="border-b border-line px-5 py-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex rounded-lg bg-subtle p-0.5 text-[11.5px]">
+              <button
+                type="button"
+                onClick={() => setFilterMode("files")}
+                className={[
+                  "rounded-md px-2.5 py-1 font-medium transition",
+                  filterMode === "files"
+                    ? "bg-surface text-ink shadow-2xs"
+                    : "text-ink-muted hover:text-ink",
+                ].join(" ")}
+              >
+                文档列表 ({docs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterMode("fts")}
+                className={[
+                  "inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition",
+                  filterMode === "fts"
+                    ? "bg-surface text-accent shadow-2xs"
+                    : "text-ink-muted hover:text-ink",
+                ].join(" ")}
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>FTS5 全文快搜</span>
+              </button>
+            </div>
+
+            {filterMode === "files" && docs.length > 0 && (
+              <div className="flex items-center gap-1.5 text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => onChangeScope([])}
+                  className={[
+                    "rounded-md px-2 py-0.5 font-medium transition",
+                    isAllInScope
+                      ? "bg-accent-soft text-accent"
+                      : "text-ink-secondary hover:bg-subtle hover:text-ink",
+                  ].join(" ")}
+                >
+                  全部纳入
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnlySelected((v) => !v)}
+                  className={[
+                    "rounded-md px-2 py-0.5 font-medium transition",
+                    onlySelected
+                      ? "bg-accent-soft text-accent"
+                      : "text-ink-secondary hover:bg-subtle hover:text-ink",
+                  ].join(" ")}
+                >
+                  仅看已选
+                </button>
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={(e) => (filterMode === "fts" ? void handleFTSSearch(e) : e.preventDefault())}>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={
+                  filterMode === "files"
+                    ? "按文件名筛选文档..."
+                    : "输入关键词回车，毫秒级检索正文..."
+                }
+                className="w-full rounded-xl border border-line bg-subtle/40 py-2 pl-9 pr-16 text-xs text-ink outline-none transition placeholder:text-ink-muted focus:border-accent focus:bg-surface"
+              />
+              {filterMode === "fts" && (
+                <button
+                  type="submit"
+                  disabled={ftsSearching || !query.trim()}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg disabled:opacity-40"
+                >
+                  {ftsSearching ? "..." : "搜索"}
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+
+        {/* Body */}
+        <div className="scrollbar-thin flex-1 overflow-y-auto px-4 py-3">
+          {filterMode === "files" ? (
+            filteredDocs.length === 0 ? (
+              <div className="py-16 text-center text-xs text-ink-muted">
+                {docs.length === 0 ? "暂无文档，点击上方区域上传资料" : "没有匹配当前筛选条件的文档"}
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {filteredDocs.map((doc) => {
+                  const checked = isDocChecked(doc.id);
+                  return (
+                    <div
+                      key={doc.id}
+                      className={[
+                        "group flex items-start gap-2.5 rounded-xl border px-3 py-2.5 transition",
+                        checked
+                          ? "border-accent-border/70 bg-accent-soft/25"
+                          : "border-transparent bg-surface hover:border-line hover:bg-subtle/40",
+                      ].join(" ")}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleDoc(doc.id)}
+                        className={[
+                          "mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition",
+                          checked
+                            ? "border-accent bg-accent text-accent-fg"
+                            : "border-line-strong bg-surface hover:border-accent",
+                        ].join(" ")}
+                        aria-label={`选择 ${doc.title}`}
+                      >
+                        {checked && <Check className="h-3 w-3 stroke-[2.8]" />}
+                      </button>
+
+                      <div
+                        className="min-w-0 flex-1 cursor-pointer"
+                        onClick={() => toggleDoc(doc.id)}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`shrink-0 rounded border px-1 py-0.2 font-mono text-[9.5px] font-semibold uppercase ${fileBadgeStyle(
+                              doc.file_type
+                            )}`}
+                          >
+                            {doc.file_type}
+                          </span>
+                          <span className="truncate text-[13px] font-medium text-ink">
+                            {doc.title}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-muted">
+                          <span>{doc.section_count} 节</span>
+                          <span>·</span>
+                          <span>{doc.char_count.toLocaleString()} 字</span>
+                          <span>·</span>
+                          <span>{formatFileSize(doc.file_size)}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition group-hover:opacity-100">
+                        <button
+                          type="button"
+                          onClick={() => onPreviewSection(doc.id, doc.title, 1)}
+                          className="rounded-lg p-1.5 text-ink-muted hover:bg-surface hover:text-accent"
+                          title="阅读文档章节"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingId === doc.id}
+                          onClick={async () => {
+                            setDeletingId(doc.id);
+                            try {
+                              await onDeleteDoc(doc);
+                            } finally {
+                              setDeletingId("");
+                            }
+                          }}
+                          className="rounded-lg p-1.5 text-ink-muted hover:bg-conflict-soft hover:text-conflict disabled:opacity-40"
+                          title="删除文档"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <div className="space-y-2.5">
+              {ftsLatency !== null && (
+                <div className="flex items-center justify-between px-1 text-[11.5px] text-ink-muted">
+                  <span>命中 {ftsHits.length} 个自然章节</span>
+                  <span className="font-mono text-aligned">SQLite FTS5 · {ftsLatency}ms</span>
+                </div>
+              )}
+              {ftsHits.length === 0 ? (
+                <div className="py-12 text-center text-xs text-ink-muted">
+                  {ftsLatency === null ? "输入关键词体验毫秒级正文检索" : "未命中相关章节"}
+                </div>
+              ) : (
+                ftsHits.map((hit) => (
+                  <button
+                    key={hit.section_id}
+                    type="button"
+                    onClick={() => onPreviewSection(hit.doc_id, hit.doc_title, hit.section_no)}
+                    className="w-full rounded-xl border border-line bg-surface p-3 text-left transition hover:border-accent-border hover:bg-accent-soft/20"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-ink">
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-accent" />
+                        <span className="truncate">{hit.doc_title}</span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] text-ink-muted">
+                        §{hit.section_no} · L{hit.start_line}–{hit.end_line}
+                      </span>
+                    </div>
+                    {hit.heading && hit.heading !== "正文" && (
+                      <div className="mt-0.5 truncate text-[11px] text-accent">{hit.heading}</div>
+                    )}
+                    <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-ink-secondary">
+                      {hit.snippet}
+                    </p>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}

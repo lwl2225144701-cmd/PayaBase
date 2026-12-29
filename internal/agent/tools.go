@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"payabase/internal/db"
@@ -16,17 +17,85 @@ const maxReadDocRunes = 16000
 // ToolBox executes the 4 KB inspection tools against SQLite and stamps every
 // returned evidence block with deduplicated [Sn] citation markers.
 type ToolBox struct {
-	store    *db.Store
-	kbID     string
-	registry *CitationRegistry
+	store          *db.Store
+	kbID           string
+	registry       *CitationRegistry
+	allowedDocIDs  []string
+	allowedSet     map[string]struct{}
+	accessedOrder  []string
+	accessedTitles map[string]string
+	totalFTSMS     int64
 }
 
 func NewToolBox(store *db.Store, kbID string, registry *CitationRegistry) *ToolBox {
 	return &ToolBox{
-		store:    store,
-		kbID:     kbID,
-		registry: registry,
+		store:          store,
+		kbID:           kbID,
+		registry:       registry,
+		accessedTitles: make(map[string]string),
 	}
+}
+
+// WithDocIDs restricts all tool operations to the specified document IDs within the KB.
+func (t *ToolBox) WithDocIDs(docIDs []string) *ToolBox {
+	if len(docIDs) == 0 {
+		t.allowedDocIDs = nil
+		t.allowedSet = nil
+		return t
+	}
+	allow := make(map[string]struct{}, len(docIDs))
+	clean := make([]string, 0, len(docIDs))
+	for _, id := range docIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, dup := allow[id]; dup {
+			continue
+		}
+		allow[id] = struct{}{}
+		clean = append(clean, id)
+	}
+	t.allowedDocIDs = clean
+	t.allowedSet = allow
+	return t
+}
+
+func (t *ToolBox) isDocAllowed(docID string) bool {
+	if len(t.allowedSet) == 0 {
+		return true
+	}
+	_, ok := t.allowedSet[docID]
+	return ok
+}
+
+func (t *ToolBox) recordAccess(docID, title string) {
+	if docID == "" {
+		return
+	}
+	if _, exists := t.accessedTitles[docID]; !exists {
+		t.accessedOrder = append(t.accessedOrder, docID)
+		t.accessedTitles[docID] = title
+	}
+}
+
+// AccessedDocs returns the deduplicated list of document IDs and titles inspected during tool calls.
+func (t *ToolBox) AccessedDocs() ([]string, []string) {
+	if len(t.accessedOrder) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, 0, len(t.accessedOrder))
+	titles := make([]string, 0, len(t.accessedOrder))
+	for _, id := range t.accessedOrder {
+		ids = append(ids, id)
+		titles = append(titles, t.accessedTitles[id])
+	}
+	return ids, titles
+}
+
+// FTSMS returns accumulated SQLite FTS5/section lookup duration in milliseconds.
+func (t *ToolBox) FTSMS() int64 {
+	return t.totalFTSMS
 }
 
 // Definitions returns the 4 surgical tools exposed to the LLM.
@@ -133,13 +202,16 @@ func (t *ToolBox) Execute(ctx context.Context, name, rawArgs string) (string, st
 }
 
 func (t *ToolBox) execListDocuments(ctx context.Context, args map[string]any) (string, string) {
+	start := time.Now()
 	keyword := getStringArg(args, "keyword")
 	docs, err := t.store.ListDocuments(ctx, t.kbID, keyword)
+	t.totalFTSMS += time.Since(start).Milliseconds()
 	if err != nil {
 		return fmt.Sprintf("查询文档列表失败: %v", err), "查询失败"
 	}
+	docs = db.FilterDocsByIDs(docs, t.allowedDocIDs)
 	if len(docs) == 0 {
-		return "当前知识库没有匹配的文档。", "0 篇文档"
+		return "当前限定范围内没有匹配的文档。", "0 篇文档"
 	}
 
 	var b strings.Builder
@@ -165,6 +237,9 @@ func (t *ToolBox) execSearchKB(ctx context.Context, args map[string]any) (string
 		return "错误：search_kb 缺少 query 参数。", "参数缺失"
 	}
 	docID := strings.TrimSpace(getStringArg(args, "doc_id"))
+	if docID != "" && !t.isDocAllowed(docID) {
+		return fmt.Sprintf("文档 doc_id=%s 不在当前勾选的检索范围内。", docID), "超出范围"
+	}
 	limit := getIntArg(args, "limit", 8)
 	if limit <= 0 {
 		limit = 8
@@ -173,7 +248,14 @@ func (t *ToolBox) execSearchKB(ctx context.Context, args map[string]any) (string
 		limit = 15
 	}
 
-	hits, err := t.store.SearchSections(ctx, t.kbID, docID, query, limit)
+	searchDocIDs := t.allowedDocIDs
+	if docID != "" {
+		searchDocIDs = []string{docID}
+	}
+
+	start := time.Now()
+	hits, err := t.store.SearchSectionsScoped(ctx, t.kbID, searchDocIDs, query, limit)
+	t.totalFTSMS += time.Since(start).Milliseconds()
 	if err != nil {
 		return fmt.Sprintf("全文检索失败: %v", err), "检索失败"
 	}
@@ -184,6 +266,7 @@ func (t *ToolBox) execSearchKB(ctx context.Context, args map[string]any) (string
 
 	var blocks []string
 	for _, h := range hits {
+		t.recordAccess(h.DocID, h.DocTitle)
 		marker := t.registry.Register(
 			h.DocID, h.DocTitle, h.SectionNo,
 			h.Heading, h.StartLine, h.EndLine, h.Content,
@@ -202,6 +285,9 @@ func (t *ToolBox) execReadSection(ctx context.Context, args map[string]any) (str
 	if docID == "" || secNo < 1 {
 		return "错误：read_section 需要有效的 doc_id 与 section_no（>=1）。", "参数缺失"
 	}
+	if !t.isDocAllowed(docID) {
+		return fmt.Sprintf("文档 doc_id=%s 不在当前勾选的检索范围内。", docID), "超出范围"
+	}
 	if window > 2 {
 		window = 2
 	}
@@ -209,18 +295,23 @@ func (t *ToolBox) execReadSection(ctx context.Context, args map[string]any) (str
 		window = 0
 	}
 
+	start := time.Now()
 	doc, err := t.store.GetDocument(ctx, t.kbID, docID, false)
 	if err != nil {
+		t.totalFTSMS += time.Since(start).Milliseconds()
 		return fmt.Sprintf("未找到文档 doc_id=%s。", docID), "文档不存在"
 	}
 
 	sections, err := t.store.GetSectionWindow(ctx, doc.ID, secNo, window)
+	t.totalFTSMS += time.Since(start).Milliseconds()
 	if err != nil {
 		return fmt.Sprintf("读取章节失败: %v", err), "读取失败"
 	}
 	if len(sections) == 0 {
 		return fmt.Sprintf("文档《%s》不存在第 %d 节（总节数：%d）。", doc.Title, secNo, doc.SectionCount), "章节不存在"
 	}
+
+	t.recordAccess(doc.ID, doc.Title)
 
 	// Register each returned section individually by (doc_id, section_no) to guarantee
 	// unambiguous, deduplicated [Sn] citations even when window > 0.
@@ -242,19 +333,27 @@ func (t *ToolBox) execReadDocument(ctx context.Context, args map[string]any) (st
 	if docID == "" {
 		return "错误：read_document 缺少 doc_id 参数。", "参数缺失"
 	}
+	if !t.isDocAllowed(docID) {
+		return fmt.Sprintf("文档 doc_id=%s 不在当前勾选的检索范围内。", docID), "超出范围"
+	}
 
+	start := time.Now()
 	doc, err := t.store.GetDocument(ctx, t.kbID, docID, false)
 	if err != nil {
+		t.totalFTSMS += time.Since(start).Milliseconds()
 		return fmt.Sprintf("未找到文档 doc_id=%s。", docID), "文档不存在"
 	}
 
 	sections, err := t.store.GetSectionsByDoc(ctx, doc.ID)
+	t.totalFTSMS += time.Since(start).Milliseconds()
 	if err != nil {
 		return fmt.Sprintf("读取文档内容失败: %v", err), "读取失败"
 	}
 	if len(sections) == 0 {
 		return fmt.Sprintf("文档《%s》内容为空。", doc.Title), "文档为空"
 	}
+
+	t.recordAccess(doc.ID, doc.Title)
 
 	var blocks []string
 	totalRunes := 0

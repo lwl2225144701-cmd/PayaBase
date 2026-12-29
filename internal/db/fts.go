@@ -9,16 +9,32 @@ import (
 
 // SearchSections performs Chinese/English full-text BM25 search scoped to a KB
 // (and optionally a single document).
+func (s *Store) SearchSections(
+	ctx context.Context,
+	kbID string,
+	docID string,
+	query string,
+	limit int,
+) ([]SearchHit, error) {
+	var docIDs []string
+	if strings.TrimSpace(docID) != "" {
+		docIDs = []string{strings.TrimSpace(docID)}
+	}
+	return s.SearchSectionsScoped(ctx, kbID, docIDs, query, limit)
+}
+
+// SearchSectionsScoped performs Chinese/English full-text BM25 search scoped to a KB
+// and optionally restricted to an explicit set of document IDs.
 //
 // Strategy:
 //  1. Strict FTS5 query (phrase-level per semantic span, AND across spans).
 //  2. If fewer than limit hits, broaden to OR across tokens (ranked by BM25).
 //  3. For 1-char CJK queries or remaining exact-substring gaps, supplement via
 //     SQLite INSTR so single Chinese characters and exact symbols still match.
-func (s *Store) SearchSections(
+func (s *Store) SearchSectionsScoped(
 	ctx context.Context,
 	kbID string,
-	docID string,
+	docIDs []string,
 	query string,
 	limit int,
 ) ([]SearchHit, error) {
@@ -32,6 +48,8 @@ func (s *Store) SearchSections(
 	if limit > 50 {
 		limit = 50
 	}
+
+	cleanDocIDs := dedupeNonEmptyStrings(docIDs)
 
 	groups := extractQueryGroups(query)
 	highlightTerms := make([]string, 0, len(groups)+1)
@@ -64,7 +82,7 @@ func (s *Store) SearchSections(
 		// Pass 1: Strict AND across semantic groups (with phrase match inside each CJK group).
 		strictExpr := buildFTSExpression(groups, true)
 		if strictExpr != "" {
-			batch, err := s.runFTSQuery(ctx, kbID, docID, strictExpr, highlightTerms, limit)
+			batch, err := s.runFTSQuery(ctx, kbID, cleanDocIDs, strictExpr, highlightTerms, limit)
 			if err != nil {
 				return nil, err
 			}
@@ -75,7 +93,7 @@ func (s *Store) SearchSections(
 		if len(hits) < limit {
 			broadExpr := buildFTSExpression(groups, false)
 			if broadExpr != "" && broadExpr != strictExpr {
-				batch, err := s.runFTSQuery(ctx, kbID, docID, broadExpr, highlightTerms, limit)
+				batch, err := s.runFTSQuery(ctx, kbID, cleanDocIDs, broadExpr, highlightTerms, limit)
 				if err != nil {
 					return nil, err
 				}
@@ -94,7 +112,7 @@ func (s *Store) SearchSections(
 				}
 			}
 		}
-		batch, err := s.runInstrFallback(ctx, kbID, docID, terms, highlightTerms, limit-len(hits))
+		batch, err := s.runInstrFallback(ctx, kbID, cleanDocIDs, terms, highlightTerms, limit-len(hits))
 		if err != nil {
 			return nil, err
 		}
@@ -102,6 +120,46 @@ func (s *Store) SearchSections(
 	}
 
 	return hits, nil
+}
+
+func dedupeNonEmptyStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
+
+func appendDocIDFilter(b *strings.Builder, args *[]any, docIDs []string) {
+	if len(docIDs) == 0 {
+		return
+	}
+	if len(docIDs) == 1 {
+		b.WriteString(" AND s.doc_id = ?")
+		*args = append(*args, docIDs[0])
+		return
+	}
+	b.WriteString(" AND s.doc_id IN (")
+	for i, id := range docIDs {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('?')
+		*args = append(*args, id)
+	}
+	b.WriteByte(')')
 }
 
 func buildFTSExpression(groups []queryGroup, strict bool) string {
@@ -142,7 +200,7 @@ func buildFTSExpression(groups []queryGroup, strict bool) string {
 func (s *Store) runFTSQuery(
 	ctx context.Context,
 	kbID string,
-	docID string,
+	docIDs []string,
 	matchExpr string,
 	highlightTerms []string,
 	limit int,
@@ -171,10 +229,7 @@ func (s *Store) runFTSQuery(
 		b.WriteString(" AND s.kb_id = ?")
 		args = append(args, kbID)
 	}
-	if docID != "" {
-		b.WriteString(" AND s.doc_id = ?")
-		args = append(args, docID)
-	}
+	appendDocIDFilter(&b, &args, docIDs)
 	b.WriteString(" ORDER BY score DESC, s.section_no ASC LIMIT ?")
 	args = append(args, limit)
 
@@ -212,7 +267,7 @@ func (s *Store) runFTSQuery(
 func (s *Store) runInstrFallback(
 	ctx context.Context,
 	kbID string,
-	docID string,
+	docIDs []string,
 	terms []string,
 	highlightTerms []string,
 	limit int,
@@ -243,10 +298,7 @@ func (s *Store) runInstrFallback(
 		b.WriteString(" AND s.kb_id = ?")
 		args = append(args, kbID)
 	}
-	if docID != "" {
-		b.WriteString(" AND s.doc_id = ?")
-		args = append(args, docID)
-	}
+	appendDocIDFilter(&b, &args, docIDs)
 
 	var conds []string
 	for _, t := range terms {

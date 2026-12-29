@@ -7,7 +7,8 @@ import { Check, Copy } from "lucide-react";
 interface MarkdownViewProps {
   content: string;
   className?: string;
-  onCitationClick?: (marker: string) => void;
+  activeCitationMarker?: string;
+  onCitationClick?: (marker: string, anchorEl: HTMLElement) => void;
 }
 
 function getTextContent(node: unknown): string {
@@ -54,12 +55,12 @@ function CodeBlock({ className, children }: { className?: string; children: Reac
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-ink-secondary transition hover:bg-elevated hover:text-ink"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-ink-secondary transition hover:bg-surface hover:text-ink"
           title="复制代码"
         >
           {copied ? (
             <>
-              <Check className="h-3.5 w-3.5 text-ok" />
+              <Check className="h-3.5 w-3.5 text-aligned" />
               <span>已复制</span>
             </>
           ) : (
@@ -77,7 +78,12 @@ function CodeBlock({ className, children }: { className?: string; children: Reac
   );
 }
 
-export function MarkdownView({ content, className, onCitationClick }: MarkdownViewProps) {
+export function MarkdownView({
+  content,
+  className,
+  activeCitationMarker,
+  onCitationClick,
+}: MarkdownViewProps) {
   const processed = useMemo(
     () => (onCitationClick ? linkifyCitations(content) : content),
     [content, onCitationClick]
@@ -85,7 +91,7 @@ export function MarkdownView({ content, className, onCitationClick }: MarkdownVi
 
   return (
     <div
-      className={`min-w-0 break-words [overflow-wrap:anywhere] text-[14.5px] leading-7 text-ink ${className ?? ""}`}
+      className={`min-w-0 break-words [overflow-wrap:anywhere] text-[14px] leading-7 text-ink ${className ?? ""}`}
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
@@ -93,26 +99,30 @@ export function MarkdownView({ content, className, onCitationClick }: MarkdownVi
         urlTransform={safeUrlTransform}
         components={{
           h1: ({ children }) => (
-            <h1 className="mb-3 mt-5 border-b border-line/70 pb-2 text-xl font-bold tracking-tight text-ink first:mt-0">
+            <h1 className="mb-3 mt-5 border-b border-line/70 pb-2 text-lg font-bold tracking-tight text-ink first:mt-0">
               {children}
             </h1>
           ),
           h2: ({ children }) => (
-            <h2 className="mb-2.5 mt-4 text-[17px] font-semibold tracking-tight text-ink first:mt-0">
+            <h2 className="mb-2 mt-4 text-[16px] font-semibold tracking-tight text-ink first:mt-0">
               {children}
             </h2>
           ),
           h3: ({ children }) => (
-            <h3 className="mb-2 mt-3.5 text-[15px] font-semibold text-ink first:mt-0">
+            <h3 className="mb-1.5 mt-3.5 text-[14.5px] font-semibold text-ink first:mt-0">
               {children}
             </h3>
           ),
           p: ({ children }) => <p className="mb-2.5 text-ink/95 last:mb-0">{children}</p>,
-          ul: ({ children }) => <ul className="mb-3 ml-5 list-disc space-y-1 marker:text-accent/70">{children}</ul>,
-          ol: ({ children }) => <ol className="mb-3 ml-5 list-decimal space-y-1 marker:text-accent/80">{children}</ol>,
+          ul: ({ children }) => (
+            <ul className="mb-3 ml-5 list-disc space-y-1 marker:text-accent/70">{children}</ul>
+          ),
+          ol: ({ children }) => (
+            <ol className="mb-3 ml-5 list-decimal space-y-1 marker:text-accent/80">{children}</ol>
+          ),
           li: ({ children }) => <li className="leading-7">{children}</li>,
           blockquote: ({ children }) => (
-            <blockquote className="my-3.5 rounded-r-lg border-l-3 border-accent bg-accent-soft/45 py-2 pl-4 pr-3 text-ink-secondary">
+            <blockquote className="my-3 rounded-r-lg border-l-2 border-accent bg-accent-soft/50 py-2 pl-3.5 pr-3 text-ink-secondary">
               {children}
             </blockquote>
           ),
@@ -126,7 +136,7 @@ export function MarkdownView({ content, className, onCitationClick }: MarkdownVi
             }
             return (
               <code
-                className="rounded-md border border-line/70 bg-subtle px-1.5 py-0.5 font-mono text-[12.5px] text-accent"
+                className="rounded-md border border-line/70 bg-subtle px-1.5 py-0.5 font-mono text-[12px] text-accent"
                 {...props}
               >
                 {children}
@@ -147,7 +157,7 @@ export function MarkdownView({ content, className, onCitationClick }: MarkdownVi
             );
           },
           table: ({ children }) => (
-            <div className="my-3.5 overflow-x-auto rounded-xl border border-line bg-elevated">
+            <div className="my-3.5 overflow-x-auto rounded-xl border border-line bg-surface">
               <table className="w-full border-collapse text-left text-[13px]">{children}</table>
             </div>
           ),
@@ -163,14 +173,24 @@ export function MarkdownView({ content, className, onCitationClick }: MarkdownVi
           a: ({ href, children }) => {
             if (href?.startsWith("#citation-") && onCitationClick) {
               const marker = href.replace("#citation-", "");
+              const isActive = activeCitationMarker === marker;
               return (
                 <button
                   type="button"
-                  onClick={() => onCitationClick(marker)}
-                  className="mx-0.5 inline-flex -translate-y-0.5 items-center rounded-md border border-accent-border bg-accent-soft px-1.5 py-0.2 font-mono text-[11px] font-semibold text-accent transition hover:bg-accent hover:text-accent-fg"
-                  title={`核验来源章节 ${marker}`}
+                  data-citation-badge={marker}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCitationClick(marker, e.currentTarget);
+                  }}
+                  className={[
+                    "mx-0.5 inline-flex -translate-y-0.5 items-center rounded-md px-1.5 py-0.2 font-mono text-[11px] font-semibold transition",
+                    isActive
+                      ? "bg-accent text-accent-fg ring-2 ring-accent/30"
+                      : "bg-accent-soft text-accent hover:bg-accent hover:text-accent-fg",
+                  ].join(" ")}
+                  title={`点击核验来源 [${marker}]`}
                 >
-                  {marker}
+                  [{marker}]
                 </button>
               );
             }
@@ -179,7 +199,7 @@ export function MarkdownView({ content, className, onCitationClick }: MarkdownVi
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-accent underline decoration-accent-border underline-offset-3 hover:opacity-85"
+                className="text-accent underline decoration-accent-border underline-offset-2 hover:opacity-85"
               >
                 {children}
               </a>
@@ -193,7 +213,7 @@ export function MarkdownView({ content, className, onCitationClick }: MarkdownVi
               loading="lazy"
             />
           ),
-          hr: () => <hr className="my-5 border-line" />,
+          hr: () => <hr className="my-4 border-line" />,
         }}
       >
         {processed}

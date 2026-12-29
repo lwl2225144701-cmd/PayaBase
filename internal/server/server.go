@@ -80,6 +80,11 @@ func (s *Server) registerRoutes() {
 	// Instant Full-Text Search
 	s.mux.HandleFunc("POST /api/kbs/{kb_id}/search", s.handleSearchKB)
 
+	// Studio Deliverables (cached verifiable artifacts)
+	s.mux.HandleFunc("GET /api/kbs/{kb_id}/deliverables", s.handleListDeliverables)
+	s.mux.HandleFunc("POST /api/kbs/{kb_id}/deliverables/{kind}/generate", s.handleGenerateDeliverable)
+	s.mux.HandleFunc("DELETE /api/kbs/{kb_id}/deliverables/{kind}", s.handleDeleteDeliverable)
+
 	// Models (Saved custom models + Ollama auto-discovery)
 	s.mux.HandleFunc("GET /api/models", s.handleListModels)
 	s.mux.HandleFunc("POST /api/models", s.handleCreateModel)

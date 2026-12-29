@@ -1,26 +1,18 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { ThemeProvider } from "@/lib/theme";
 import { ToastProvider } from "@/components/Toast";
-import { AppLayout } from "@/components/AppLayout";
-import { ChatPage } from "@/pages/ChatPage";
-import { KBListPage } from "@/pages/KBListPage";
-import { KBDetailPage } from "@/pages/KBDetailPage";
-import { SettingsPage } from "@/pages/SettingsPage";
+import { WorkspacePage } from "@/pages/WorkspacePage";
 
 export function App() {
   return (
     <ThemeProvider>
       <ToastProvider>
         <BrowserRouter>
-          <AppLayout>
-            <Routes>
-              <Route path="/chat" element={<ChatPage />} />
-              <Route path="/kb" element={<KBListPage />} />
-              <Route path="/kb/:kbId" element={<KBDetailPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="*" element={<Navigate to="/chat" replace />} />
-            </Routes>
-          </AppLayout>
+          <Routes>
+            <Route path="/" element={<WorkspacePage />} />
+            <Route path="/kb/:kbId" element={<WorkspacePage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
         </BrowserRouter>
       </ToastProvider>
     </ThemeProvider>

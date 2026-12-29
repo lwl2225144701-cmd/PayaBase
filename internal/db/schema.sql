@@ -91,8 +91,33 @@ CREATE TABLE IF NOT EXISTS messages (
     content         TEXT NOT NULL,
     tool_trace_json TEXT NOT NULL DEFAULT '[]',
     citations_json  TEXT NOT NULL DEFAULT '[]',
+    scope_meta_json TEXT NOT NULL DEFAULT '{}',
     latency_ms      INTEGER NOT NULL DEFAULT 0,
     created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS deliverables (
+    id                  TEXT PRIMARY KEY,
+    kb_id               TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    kind                TEXT NOT NULL,
+    title               TEXT NOT NULL DEFAULT '',
+    format              TEXT NOT NULL DEFAULT 'json',
+    content_json        TEXT NOT NULL DEFAULT '',
+    markdown_text       TEXT NOT NULL DEFAULT '',
+    citations_json      TEXT NOT NULL DEFAULT '[]',
+    scoped_doc_ids_json TEXT NOT NULL DEFAULT '[]',
+    scoped_doc_count    INTEGER NOT NULL DEFAULT 0,
+    total_doc_count     INTEGER NOT NULL DEFAULT 0,
+    source_signature    TEXT NOT NULL DEFAULT '',
+    fts_ms              INTEGER NOT NULL DEFAULT 0,
+    latency_ms          INTEGER NOT NULL DEFAULT 0,
+    model_label         TEXT NOT NULL DEFAULT '',
+    instruction         TEXT NOT NULL DEFAULT '',
+    created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(kb_id, kind)
+);
+
+CREATE INDEX IF NOT EXISTS idx_deliverables_kb ON deliverables(kb_id, kind);
