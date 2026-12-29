@@ -7,6 +7,8 @@ import { Check, Copy } from "lucide-react";
 interface MarkdownViewProps {
   content: string;
   className?: string;
+  variant?: "chat" | "document";
+  headingPrefix?: string;
   activeCitationMarker?: string;
   onCitationClick?: (marker: string, anchorEl: HTMLElement) => void;
 }
@@ -37,6 +39,15 @@ function safeUrlTransform(url: string): string {
   return defaultUrlTransform(url);
 }
 
+export function slugifyHeading(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/\s+/g, "-")
+    .slice(0, 64);
+}
+
 function CodeBlock({ className, children }: { className?: string; children: ReactNode }) {
   const [copied, setCopied] = useState(false);
   const code = getTextContent(children).replace(/\n$/, "");
@@ -49,7 +60,7 @@ function CodeBlock({ className, children }: { className?: string; children: Reac
   };
 
   return (
-    <div className="group relative my-3.5 overflow-hidden rounded-xl border border-line bg-[var(--hl-bg)]">
+    <div className="group relative my-4 overflow-hidden rounded-xl border border-line bg-[var(--hl-bg)]">
       <div className="flex items-center justify-between border-b border-line/70 px-3.5 py-1.5 text-[11px] text-ink-muted">
         <span className="font-mono uppercase tracking-wider">{lang || "code"}</span>
         <button
@@ -71,7 +82,7 @@ function CodeBlock({ className, children }: { className?: string; children: Reac
           )}
         </button>
       </div>
-      <pre className="scrollbar-thin overflow-x-auto p-3.5 text-[13px] leading-relaxed text-[var(--hl-fg)]">
+      <pre className="scrollbar-thin overflow-x-auto p-4 text-[13px] leading-relaxed text-[var(--hl-fg)]">
         <code className={className}>{children}</code>
       </pre>
     </div>
@@ -81,17 +92,33 @@ function CodeBlock({ className, children }: { className?: string; children: Reac
 export function MarkdownView({
   content,
   className,
+  variant = "chat",
+  headingPrefix,
   activeCitationMarker,
   onCitationClick,
 }: MarkdownViewProps) {
+  const isDoc = variant === "document";
   const processed = useMemo(
     () => (onCitationClick ? linkifyCitations(content) : content),
     [content, onCitationClick]
   );
 
+  const seenSlugs = new Map<string, number>();
+  const makeHeadingId = (children: ReactNode): string | undefined => {
+    if (!headingPrefix) return undefined;
+    const base = slugifyHeading(getTextContent(children)) || "section";
+    const count = seenSlugs.get(base) ?? 0;
+    seenSlugs.set(base, count + 1);
+    return count === 0 ? `${headingPrefix}-${base}` : `${headingPrefix}-${base}-${count}`;
+  };
+
   return (
     <div
-      className={`min-w-0 break-words [overflow-wrap:anywhere] text-[14px] leading-7 text-ink ${className ?? ""}`}
+      className={[
+        "min-w-0 break-words [overflow-wrap:anywhere] text-ink",
+        isDoc ? "text-[15.5px] leading-[1.85]" : "text-[14px] leading-7",
+        className ?? "",
+      ].join(" ")}
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
@@ -99,30 +126,92 @@ export function MarkdownView({
         urlTransform={safeUrlTransform}
         components={{
           h1: ({ children }) => (
-            <h1 className="mb-3 mt-5 border-b border-line/70 pb-2 text-lg font-bold tracking-tight text-ink first:mt-0">
+            <h1
+              id={makeHeadingId(children)}
+              className={
+                isDoc
+                  ? "mb-5 mt-2 scroll-mt-6 text-[26px] font-bold leading-snug tracking-tight text-ink first:mt-0"
+                  : "mb-3 mt-5 border-b border-line/70 pb-2 text-lg font-bold tracking-tight text-ink first:mt-0"
+              }
+            >
               {children}
             </h1>
           ),
           h2: ({ children }) => (
-            <h2 className="mb-2 mt-4 text-[16px] font-semibold tracking-tight text-ink first:mt-0">
+            <h2
+              id={makeHeadingId(children)}
+              className={
+                isDoc
+                  ? "mb-3.5 mt-9 scroll-mt-6 text-[20px] font-bold leading-snug tracking-tight text-ink first:mt-0"
+                  : "mb-2 mt-4 text-[16px] font-semibold tracking-tight text-ink first:mt-0"
+              }
+            >
               {children}
             </h2>
           ),
           h3: ({ children }) => (
-            <h3 className="mb-1.5 mt-3.5 text-[14.5px] font-semibold text-ink first:mt-0">
+            <h3
+              id={makeHeadingId(children)}
+              className={
+                isDoc
+                  ? "mb-2.5 mt-7 scroll-mt-6 text-[16.5px] font-semibold leading-snug text-ink first:mt-0"
+                  : "mb-1.5 mt-3.5 text-[14.5px] font-semibold text-ink first:mt-0"
+              }
+            >
               {children}
             </h3>
           ),
-          p: ({ children }) => <p className="mb-2.5 text-ink/95 last:mb-0">{children}</p>,
+          h4: ({ children }) => (
+            <h4
+              id={makeHeadingId(children)}
+              className={
+                isDoc
+                  ? "mb-2 mt-5 scroll-mt-6 text-[15px] font-semibold text-ink first:mt-0"
+                  : "mb-1.5 mt-3 text-sm font-semibold text-ink first:mt-0"
+              }
+            >
+              {children}
+            </h4>
+          ),
+          p: ({ children }) => (
+            <p className={isDoc ? "mb-4 text-ink/90 last:mb-0" : "mb-2.5 text-ink/95 last:mb-0"}>
+              {children}
+            </p>
+          ),
+          strong: ({ children }) => <strong className="font-semibold text-ink">{children}</strong>,
           ul: ({ children }) => (
-            <ul className="mb-3 ml-5 list-disc space-y-1 marker:text-accent/70">{children}</ul>
+            <ul
+              className={
+                isDoc
+                  ? "mb-4 ml-6 list-disc space-y-2 marker:text-ink-muted"
+                  : "mb-3 ml-5 list-disc space-y-1 marker:text-accent/70"
+              }
+            >
+              {children}
+            </ul>
           ),
           ol: ({ children }) => (
-            <ol className="mb-3 ml-5 list-decimal space-y-1 marker:text-accent/80">{children}</ol>
+            <ol
+              className={
+                isDoc
+                  ? "mb-4 ml-6 list-decimal space-y-2 marker:text-ink-muted"
+                  : "mb-3 ml-5 list-decimal space-y-1 marker:text-accent/80"
+              }
+            >
+              {children}
+            </ol>
           ),
-          li: ({ children }) => <li className="leading-7">{children}</li>,
+          li: ({ children }) => (
+            <li className={isDoc ? "pl-1 leading-[1.8] text-ink/90" : "leading-7"}>{children}</li>
+          ),
           blockquote: ({ children }) => (
-            <blockquote className="my-3 rounded-r-lg border-l-2 border-accent bg-accent-soft/50 py-2 pl-3.5 pr-3 text-ink-secondary">
+            <blockquote
+              className={
+                isDoc
+                  ? "my-4 border-l-[3px] border-line-strong pl-4 py-0.5 text-[15px] leading-[1.85] text-ink/85 [&>p]:mb-1.5 [&>p:last-child]:mb-0"
+                  : "my-3 rounded-r-lg border-l-2 border-accent bg-accent-soft/50 py-2 pl-3.5 pr-3 text-ink-secondary"
+              }
+            >
               {children}
             </blockquote>
           ),
@@ -136,7 +225,11 @@ export function MarkdownView({
             }
             return (
               <code
-                className="rounded-md border border-line/70 bg-subtle px-1.5 py-0.5 font-mono text-[12px] text-accent"
+                className={
+                  isDoc
+                    ? "rounded-md border border-line/90 bg-subtle/85 px-1.5 py-0.5 font-mono text-[13px] text-ink"
+                    : "rounded-md border border-line/70 bg-subtle px-1.5 py-0.5 font-mono text-[12px] text-accent"
+                }
                 {...props}
               >
                 {children}
@@ -157,16 +250,16 @@ export function MarkdownView({
             );
           },
           table: ({ children }) => (
-            <div className="my-3.5 overflow-x-auto rounded-xl border border-line bg-surface">
-              <table className="w-full border-collapse text-left text-[13px]">{children}</table>
+            <div className="my-5 overflow-x-auto rounded-xl border border-line bg-surface">
+              <table className="w-full border-collapse text-left text-[13.5px]">{children}</table>
             </div>
           ),
-          thead: ({ children }) => <thead className="bg-subtle/80 text-ink">{children}</thead>,
+          thead: ({ children }) => <thead className="bg-subtle/75 text-ink">{children}</thead>,
           th: ({ children }) => (
-            <th className="border-b border-line px-3.5 py-2.5 font-semibold">{children}</th>
+            <th className="border-b border-line px-4 py-2.5 font-semibold">{children}</th>
           ),
           td: ({ children }) => (
-            <td className="border-b border-line/60 px-3.5 py-2.5 align-top text-ink-secondary">
+            <td className="border-b border-line/60 px-4 py-2.5 align-top leading-relaxed text-ink-secondary">
               {children}
             </td>
           ),
@@ -209,11 +302,13 @@ export function MarkdownView({
             <img
               src={src}
               alt={alt ?? ""}
-              className="my-3 max-w-full rounded-xl border border-line"
+              className="my-4 max-w-full rounded-xl border border-line"
               loading="lazy"
             />
           ),
-          hr: () => <hr className="my-4 border-line" />,
+          hr: () => (
+            <hr className={isDoc ? "my-7 border-line/80" : "my-4 border-line"} />
+          ),
         }}
       >
         {processed}

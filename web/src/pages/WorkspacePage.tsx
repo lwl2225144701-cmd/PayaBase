@@ -408,6 +408,7 @@ export function WorkspacePage() {
       if (!activeKbId) return;
       setReaderTarget({
         kbId: activeKbId,
+        kbName: activeKB?.name,
         docId: c.doc_id,
         docTitle: c.doc_title,
         sectionNo: c.section_no,
@@ -416,15 +417,21 @@ export function WorkspacePage() {
         marker: c.marker,
       });
     },
-    [activeKbId]
+    [activeKbId, activeKB?.name]
   );
 
   const handlePreviewDoc = useCallback(
-    (docId: string, docTitle: string, sectionNo = 1) => {
+    (docId: string, docTitle: string, sectionNo?: number) => {
       if (!activeKbId) return;
-      setReaderTarget({ kbId: activeKbId, docId, docTitle, sectionNo });
+      setReaderTarget({
+        kbId: activeKbId,
+        kbName: activeKB?.name,
+        docId,
+        docTitle,
+        sectionNo,
+      });
     },
-    [activeKbId]
+    [activeKbId, activeKB?.name]
   );
 
   // ==================== Generate / Refine Deliverable ====================
@@ -1146,7 +1153,7 @@ export function WorkspacePage() {
                   onQuickPrompt={(p) => void handleSendAsk(p)}
                   onCitationClick={handleCitationClick}
                   onOpenSources={() => setSourcesOpen(true)}
-                  onPreviewDoc={(docId, title) => handlePreviewDoc(docId, title, 1)}
+                  onPreviewDoc={(docId, title) => handlePreviewDoc(docId, title)}
                   onExportConversation={handleExportConversation}
                 />
               ) : (
@@ -1164,7 +1171,7 @@ export function WorkspacePage() {
                   onExportMD={handleExportDeliverable}
                   onCitationClick={handleCitationClick}
                   onOpenSources={() => setSourcesOpen(true)}
-                  onPreviewDoc={(docId, title) => handlePreviewDoc(docId, title, 1)}
+                  onPreviewDoc={(docId, title) => handlePreviewDoc(docId, title)}
                 />
               )}
             </div>
@@ -1213,7 +1220,7 @@ export function WorkspacePage() {
           onDeleteDoc={handleDeleteDoc}
           onPreviewSection={(docId, title, secNo) => {
             setSourcesOpen(false);
-            handlePreviewDoc(docId, title, secNo ?? 1);
+            handlePreviewDoc(docId, title, secNo);
           }}
         />
       )}

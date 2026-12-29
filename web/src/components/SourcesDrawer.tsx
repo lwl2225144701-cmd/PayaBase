@@ -377,9 +377,9 @@ export function SourcesDrawer({
                       <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition group-hover:opacity-100">
                         <button
                           type="button"
-                          onClick={() => onPreviewSection(doc.id, doc.title, 1)}
+                          onClick={() => onPreviewSection(doc.id, doc.title)}
                           className="rounded-lg p-1.5 text-ink-muted hover:bg-surface hover:text-accent"
-                          title="阅读文档章节"
+                          title="全文预览"
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
