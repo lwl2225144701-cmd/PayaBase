@@ -103,19 +103,30 @@ export function BottomScopeBar({
       {/* Inline @Scope Document Picker Popover */}
       {pickerOpen && docs.length > 0 && (
         <div className="animate-pop-in absolute bottom-full left-4 right-4 mb-2 max-w-md rounded-2xl border border-line bg-surface p-2.5 shadow-popover">
-          <div className="mb-2 flex items-center justify-between px-1.5">
+          <div className="mb-2 flex items-center justify-between gap-2 px-1.5">
             <span className="text-[11.5px] font-semibold text-ink-secondary">
-              @Scope 指定本次文档范围（当前库内）
+              @Scope 指定本次文档范围（已选 {mentionDocIds.length || scopedDocIds.length || docs.length}/{docs.length}）
             </span>
-            {mentionDocIds.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setMentionDocIds([])}
-                className="text-[11px] font-medium text-accent hover:underline"
-              >
-                清除覆盖
-              </button>
-            )}
+            <div className="flex items-center gap-2 text-[11px]">
+              {mentionDocIds.length < docs.length && (
+                <button
+                  type="button"
+                  onClick={() => setMentionDocIds(docs.map((d) => d.id))}
+                  className="font-medium text-ink-secondary hover:text-accent"
+                >
+                  全选
+                </button>
+              )}
+              {mentionDocIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMentionDocIds([])}
+                  className="font-medium text-accent hover:underline"
+                >
+                  重置
+                </button>
+              )}
+            </div>
           </div>
           <div className="scrollbar-thin max-h-56 space-y-1 overflow-y-auto">
             {pickerDocs.length === 0 ? (
@@ -158,61 +169,66 @@ export function BottomScopeBar({
         </div>
       )}
 
-      {/* Selected @mention override pills above capsule */}
-      {mentionDocIds.length > 0 && (
-        <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-2">
-          <span className="text-[11px] text-ink-muted">本次临时限定：</span>
-          {mentionDocIds.map((id) => {
-            const doc = docById.get(id);
-            if (!doc) return null;
-            return (
-              <span
-                key={id}
-                className="inline-flex items-center gap-1 rounded-full border border-accent-border bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent"
-              >
-                <span className="max-w-[160px] truncate">{doc.title}</span>
-                <button
-                  type="button"
-                  onClick={() => toggleMentionDoc(id)}
-                  className="rounded-full hover:bg-accent/15"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Main Floating Capsule */}
+      {/* Main Floating Capsule (always clean single row, never stacks doc chips above) */}
       <form
         onSubmit={handleSubmit}
         className="flex items-center gap-2.5 rounded-full border border-line bg-surface py-2 pl-2.5 pr-2 shadow-float transition focus-within:border-accent/70 focus-within:ring-4 focus-within:ring-accent/10"
       >
-        <button
-          type="button"
-          disabled={docs.length === 0}
-          onClick={() => {
-            setPickerQuery("");
-            setPickerOpen((v) => !v);
-          }}
-          className={[
-            "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-semibold transition disabled:opacity-40",
-            mentionDocIds.length > 0 || pickerOpen
-              ? "border-accent-border bg-accent-soft text-accent"
-              : "border-accent-border/70 bg-accent-soft/75 text-accent hover:bg-accent-soft",
-          ].join(" ")}
-          title="临时 @ 指定本次参与的文档"
-        >
-          <Target className="h-3.5 w-3.5" />
-          <span>
-            {mentionDocIds.length > 0
-              ? `@Scope (${mentionDocIds.length})`
-              : effectiveBadgeCount > 0
-                ? `@Scope (${effectiveBadgeCount})`
-                : "@Scope"}
-          </span>
-        </button>
+        <div className="inline-flex shrink-0 items-center">
+          <button
+            type="button"
+            disabled={docs.length === 0}
+            onClick={() => {
+              setPickerQuery("");
+              setPickerOpen((v) => !v);
+            }}
+            className={[
+              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-semibold transition disabled:opacity-40",
+              mentionDocIds.length > 0
+                ? "border-accent-border bg-accent-soft text-accent pr-2"
+                : pickerOpen
+                  ? "border-accent-border bg-accent-soft text-accent"
+                  : "border-accent-border/70 bg-accent-soft/75 text-accent hover:bg-accent-soft",
+            ].join(" ")}
+            title={
+              mentionDocIds.length > 0
+                ? `已指定 ${mentionDocIds.length} 篇文档：\n${mentionDocIds
+                    .map((id) => docById.get(id)?.title ?? id)
+                    .join("\n")}`
+                : "点击或输入 @ 指定本次参与的文档范围"
+            }
+          >
+            <Target className="h-3.5 w-3.5" />
+            <span>
+              {mentionDocIds.length > 0
+                ? `@Scope (${mentionDocIds.length})`
+                : effectiveBadgeCount > 0
+                  ? `@Scope (${effectiveBadgeCount})`
+                  : "@Scope"}
+            </span>
+            {mentionDocIds.length > 0 && (
+              <span
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMentionDocIds([]);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.stopPropagation();
+                    setMentionDocIds([]);
+                  }
+                }}
+                className="ml-0.5 rounded-full p-0.5 hover:bg-accent/15"
+                title="清除本次临时范围"
+                aria-label="清除本次临时范围"
+              >
+                <X className="h-3 w-3" />
+              </span>
+            )}
+          </button>
+        </div>
 
         <input
           ref={inputRef}
