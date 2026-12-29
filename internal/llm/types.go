@@ -19,6 +19,7 @@ type ModelConfig struct {
 	BaseURL   string
 	APIKey    string
 	ModelName string
+	SessionID string // Optional stable conversation/task ID for routing & prompt-cache locality
 	Timeout   time.Duration
 }
 

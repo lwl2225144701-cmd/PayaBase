@@ -9,10 +9,44 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
 )
+
+const payaBaseUserAgent = "PayaBase/2.0"
+
+func isOpenCodeHost(baseURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "opencode.ai" || strings.HasSuffix(host, ".opencode.ai")
+}
+
+func formatOpenCodeSessionID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		s = fmt.Sprintf("probe_%d", time.Now().UnixNano())
+	}
+	if strings.HasPrefix(s, "ses_") {
+		return s
+	}
+	return "ses_" + s
+}
+
+func applyOpenAIHeaders(req *http.Request, cfg ModelConfig) {
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", payaBaseUserAgent)
+	if cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	}
+	if isOpenCodeHost(cfg.BaseURL) {
+		req.Header.Set("x-opencode-session", formatOpenCodeSessionID(cfg.SessionID))
+	}
+}
 
 // HTTPClient is a pooled, context-aware streaming client for OpenAI-compatible and Ollama APIs.
 type HTTPClient struct {
@@ -127,10 +161,7 @@ func (c *HTTPClient) TestConnection(ctx context.Context, cfg ModelConfig) error 
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-	}
+	applyOpenAIHeaders(req, cfg)
 
 	resp, err := c.clientFor(cfg.BaseURL).Do(req)
 	if err != nil {
@@ -224,11 +255,8 @@ func (c *HTTPClient) chatStreamOpenAI(
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	applyOpenAIHeaders(req, cfg)
 	req.Header.Set("Accept", "text/event-stream")
-	if cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-	}
 
 	resp, err := c.clientFor(cfg.BaseURL).Do(req)
 	if err != nil {

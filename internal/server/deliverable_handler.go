@@ -95,6 +95,7 @@ func (s *Server) handleGenerateDeliverable(w http.ResponseWriter, r *http.Reques
 		writeError(w, status, err.Error())
 		return
 	}
+	modelCfg.SessionID = "deliv_" + kbID + "_" + kindStr
 
 	modelLabel := modelCfg.ModelName
 	if req.ModelID != "" && !strings.HasPrefix(req.ModelID, ollamaIDPrefix) {

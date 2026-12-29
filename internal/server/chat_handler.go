@@ -190,6 +190,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error())
 		return
 	}
+	modelCfg.SessionID = conv.ID
 
 	// Load recent conversation history BEFORE saving the new user turn.
 	history, err := s.store.GetRecentMessages(r.Context(), conv.ID, 12)

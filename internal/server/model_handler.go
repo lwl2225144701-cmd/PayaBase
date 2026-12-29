@@ -273,6 +273,7 @@ func (s *Server) handleTestSavedModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cfg.SessionID = "probe_" + id
 	start := time.Now()
 	if err := s.llmClient.TestConnection(r.Context(), cfg); err != nil {
 		writeData(w, http.StatusOK, map[string]any{
@@ -320,6 +321,7 @@ func (s *Server) handleTestInlineModel(w http.ResponseWriter, r *http.Request) {
 		BaseURL:   baseURL,
 		APIKey:    strings.TrimSpace(req.APIKey),
 		ModelName: modelName,
+		SessionID: "probe_" + uuid.NewString(),
 		Timeout:   15 * time.Second,
 	}
 	start := time.Now()

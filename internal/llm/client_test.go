@@ -187,3 +187,31 @@ func TestStreamCancellation(t *testing.T) {
 		t.Fatal("expected context cancellation error")
 	}
 }
+
+func TestOpenCodeSessionHeaderAndUserAgent(t *testing.T) {
+	req1, _ := http.NewRequest(http.MethodPost, "https://opencode.ai/inference/go/openai/v1/chat/completions", nil)
+	applyOpenAIHeaders(req1, ModelConfig{
+		BaseURL:   "https://opencode.ai/inference/go/openai/v1",
+		APIKey:    "sk-oc",
+		SessionID: "conv-123",
+	})
+	if got := req1.Header.Get("User-Agent"); got != payaBaseUserAgent {
+		t.Errorf("User-Agent = %q, want %q", got, payaBaseUserAgent)
+	}
+	if got := req1.Header.Get("x-opencode-session"); got != "ses_conv-123" {
+		t.Errorf("x-opencode-session = %q, want %q", got, "ses_conv-123")
+	}
+
+	req2, _ := http.NewRequest(http.MethodPost, "https://api.deepseek.com/v1/chat/completions", nil)
+	applyOpenAIHeaders(req2, ModelConfig{
+		BaseURL:   "https://api.deepseek.com/v1",
+		APIKey:    "sk-ds",
+		SessionID: "conv-123",
+	})
+	if got := req2.Header.Get("User-Agent"); got != payaBaseUserAgent {
+		t.Errorf("User-Agent = %q, want %q", got, payaBaseUserAgent)
+	}
+	if got := req2.Header.Get("x-opencode-session"); got != "" {
+		t.Errorf("non-opencode host should not receive x-opencode-session, got %q", got)
+	}
+}
