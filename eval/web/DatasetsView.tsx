@@ -194,7 +194,7 @@ export function DatasetsView({
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
                         c.type === "Trap"
-                          ? "bg-[#FFF6E5] text-[#A36A00]"
+                          ? "bg-warn-soft text-warn"
                           : c.type === "Cross-Doc"
                             ? "bg-gap-soft text-gap"
                             : "bg-accent-soft text-accent"

@@ -1,11 +1,11 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import type { Citation } from "@/types";
 
 interface InlineCitedTextProps {
   text: string;
   citations: Citation[];
-  activeMarker?: string;
-  onCitationClick: (citation: Citation, anchorEl: HTMLElement) => void;
+  activeCitationId?: string;
+  onCitationClick: (citation: Citation, anchorEl: HTMLElement, instanceId: string) => void;
   className?: string;
 }
 
@@ -14,10 +14,11 @@ const TOKEN_RE = /(\[S\d{1,3}\]|\*\*[^*]+\*\*|`[^`]+`)/g;
 export function InlineCitedText({
   text,
   citations,
-  activeMarker,
+  activeCitationId,
   onCitationClick,
   className,
 }: InlineCitedTextProps) {
+  const scopeId = useId();
   if (!text) return null;
 
   const citationMap = new Map<string, Citation>();
@@ -33,7 +34,8 @@ export function InlineCitedText({
     if (citMatch) {
       const marker = citMatch[1];
       const cit = citationMap.get(marker);
-      const isActive = activeMarker === marker;
+      const instanceId = `${scopeId}:${marker}-${idx}`;
+      const isActive = activeCitationId === instanceId;
       if (!cit) {
         return (
           <span
@@ -51,17 +53,15 @@ export function InlineCitedText({
           data-citation-badge={marker}
           onClick={(e) => {
             e.stopPropagation();
-            onCitationClick(cit, e.currentTarget);
+            onCitationClick(cit, e.currentTarget, instanceId);
           }}
           className={[
-            "mx-0.5 inline-flex items-center rounded-md px-1.5 py-0.2 font-mono text-[11.5px] font-semibold transition",
-            isActive
-              ? "bg-accent text-accent-fg ring-2 ring-accent/30"
-              : "bg-accent-soft text-accent hover:bg-accent hover:text-accent-fg",
+            "mx-0.5 inline-flex -translate-y-[1px] items-center justify-center rounded-[5px] px-1.5 py-[3px] font-mono text-[11px] font-medium leading-none",
+            isActive ? "cite-pill-active" : "cite-pill",
           ].join(" ")}
           title={`${cit.doc_title} · §${cit.section_no} · L${cit.start_line}–${cit.end_line}`}
         >
-          [{marker}]
+          {marker}
         </button>
       );
     }
@@ -78,7 +78,7 @@ export function InlineCitedText({
       return (
         <code
           key={idx}
-          className="rounded bg-subtle px-1 py-0.2 font-mono text-[12px] text-accent"
+          className="rounded bg-subtle px-1 py-0.2 font-mono text-[12px] text-accent dark:border dark:border-white/[0.08] dark:bg-[#252529] dark:text-[#D4D4D8]"
         >
           {part.slice(1, -1)}
         </code>

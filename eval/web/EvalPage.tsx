@@ -309,7 +309,7 @@ export function EvalPage() {
             title="点踩与错题反哺将在 M3 开放"
             className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-2xl border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-ink-muted opacity-65"
           >
-            <ThumbsDown className="h-3.5 w-3.5 text-[#D99A2B]" />
+            <ThumbsDown className="h-3.5 w-3.5 text-warn" />
             仅看踩过的回答
           </button>
 
@@ -596,7 +596,7 @@ function TraceDetail({ trace, onRefresh }: { trace: TraceRecord; onRefresh: () =
           <h2 className="text-sm font-semibold text-ink">Citation Verification</h2>
           <span className="shrink-0 font-mono text-xs text-ink-secondary">
             {citeSpan?.duration_ms ?? 0}ms ·{" "}
-            <span className={groundedPct === 100 || groundedPct === null ? "text-aligned" : "text-[#B78103]"}>
+            <span className={groundedPct === 100 || groundedPct === null ? "text-aligned" : "text-warn"}>
               {groundedPct === null ? "无引用" : `${groundedPct}% Grounded`}
             </span>
           </span>

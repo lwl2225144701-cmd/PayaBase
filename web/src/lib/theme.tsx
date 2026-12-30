@@ -32,7 +32,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(STORAGE_KEY, theme);
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute("content", theme === "dark" ? "#0D1117" : "#4D6BFE");
+      meta.setAttribute("content", theme === "dark" ? "#141416" : "#F8FAFD");
     }
   }, [theme]);
 

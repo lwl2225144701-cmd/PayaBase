@@ -384,6 +384,11 @@ export const api = {
         case "tool_end":
           callbacks.onToolEnd?.(parsed as ToolTraceItem);
           break;
+        case "answer_reset": {
+          const obj = parsed as { note?: string };
+          callbacks.onAnswerReset?.(obj.note ?? "");
+          break;
+        }
         case "delta": {
           const obj = parsed as { content?: string };
           if (obj.content) callbacks.onDelta?.(obj.content);

@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, FileText, X } from "lucide-react";
+import { ArrowRight, X } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { leafHeading, prepareCitationSnippet } from "@/lib/snippet";
 import type { Citation } from "@/types";
 import { MarkdownView } from "./MarkdownView";
 
 export interface ActiveCitationAnchor {
   citation: Citation;
+  instanceId: string;
   rect: {
     top: number;
     left: number;
@@ -16,6 +18,101 @@ export interface ActiveCitationAnchor {
   };
 }
 
+interface CitationCardProps {
+  citation: Citation;
+  onClose?: () => void;
+  onOpenSection: (citation: Citation) => void;
+  className?: string;
+}
+
+/**
+ * Glass-ceramic原文核查卡 — used both in the desktop right-margin column (sticky)
+ * and inside the floating popover on narrow screens / deliverable views.
+ */
+export function CitationCard({
+  citation,
+  onClose,
+  onOpenSection,
+  className = "",
+}: CitationCardProps) {
+  const { t } = useI18n();
+
+  const cleanedSnippet = useMemo(
+    () => prepareCitationSnippet(citation.snippet, citation.heading),
+    [citation]
+  );
+
+  const sectionLabel = useMemo(() => leafHeading(citation.heading), [citation]);
+
+  const lineBadge =
+    citation.start_line > 0
+      ? `L${citation.start_line}–L${citation.end_line || citation.start_line}`
+      : `§${citation.section_no}`;
+
+  return (
+    <div className={`ceramic-card overflow-hidden rounded-[16px] ${className}`}>
+      {/* Ceramic Band Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-line/70 bg-[#F7F9FD] px-4 py-2.5 dark:border-white/[0.08] dark:bg-[#1C1C20]">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="sapphire-enamel shrink-0 rounded-[6px] px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight">
+            {citation.marker}
+          </span>
+          <span
+            className="truncate text-[12.5px] font-semibold text-ink"
+            title={citation.doc_title}
+          >
+            {citation.doc_title}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="rounded-[5px] border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-ink-secondary dark:border-white/[0.08] dark:bg-[#252529] dark:text-[#8E8E93]">
+            {lineBadge}
+          </span>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md p-0.5 text-ink-muted transition hover:bg-subtle hover:text-ink dark:hover:bg-white/[0.06]"
+              aria-label={t.closePopover}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Body: Section Title + Icy Sapphire Highlighted Excerpt + Footer */}
+      <div className="space-y-3 p-4">
+        {sectionLabel && (
+          <div className="truncate text-[12px] font-medium text-ink-secondary">
+            § {citation.section_no} {sectionLabel}
+          </div>
+        )}
+
+        <div className="highlight-quote scrollbar-thin max-h-56 overflow-y-auto rounded-r-[6px] py-2 pl-3 pr-2.5">
+          <MarkdownView content={cleanedSnippet} variant="popover" />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-1 text-[12.5px]">
+          <button
+            type="button"
+            onClick={() => {
+              onClose?.();
+              onOpenSection(citation);
+            }}
+            className="inline-flex items-center gap-1 font-medium text-accent transition hover:underline"
+          >
+            <span>{t.openSection}</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+          <span className="font-mono text-[10.5px] text-ink-muted">{t.ftsDirectCite}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 interface CitationPopoverProps {
   anchor: ActiveCitationAnchor | null;
   onClose: () => void;
@@ -23,17 +120,11 @@ interface CitationPopoverProps {
 }
 
 export function CitationPopover({ anchor, onClose, onOpenSection }: CitationPopoverProps) {
+  const { t } = useI18n();
   const cardRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{
-    top: number;
-    left: number;
-    placedAbove: boolean;
-    arrowLeft: number;
-  }>({
+  const [pos, setPos] = useState<{ top: number; left: number }>({
     top: 0,
     left: 0,
-    placedAbove: true,
-    arrowLeft: 170,
   });
 
   useEffect(() => {
@@ -48,124 +139,53 @@ export function CitationPopover({ anchor, onClose, onOpenSection }: CitationPopo
         if (!btn) onClose();
       }
     };
+    const onScroll = (e: Event) => {
+      if (cardRef.current && cardRef.current.contains(e.target as Node)) return;
+      onClose();
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [anchor, onClose]);
 
-  const cleanedSnippet = useMemo(
-    () => (anchor ? prepareCitationSnippet(anchor.citation.snippet, anchor.citation.heading) : ""),
-    [anchor]
-  );
-
-  const sectionLabel = useMemo(
-    () => (anchor ? leafHeading(anchor.citation.heading) : ""),
-    [anchor]
-  );
-
   useLayoutEffect(() => {
     if (!anchor) return;
-    const cardW = Math.min(392, window.innerWidth - 24);
-    const cardH = cardRef.current?.offsetHeight ?? 200;
-    const anchorCenterX = anchor.rect.left + anchor.rect.width / 2;
+    const cardW = Math.min(360, window.innerWidth - 24);
+    const cardH = cardRef.current?.offsetHeight ?? 230;
+    const gap = 10;
 
+    const anchorCenterX = anchor.rect.left + anchor.rect.width / 2;
     let left = anchorCenterX - cardW / 2;
     left = Math.max(12, Math.min(left, window.innerWidth - cardW - 12));
 
-    const spaceAbove = anchor.rect.top - 12;
-    const placedAbove =
-      spaceAbove >= cardH + 10 || anchor.rect.bottom + cardH + 20 > window.innerHeight;
-    const top = placedAbove
-      ? Math.max(12, anchor.rect.top - cardH - 10)
-      : Math.min(window.innerHeight - cardH - 12, anchor.rect.bottom + 10);
+    let top = anchor.rect.top - cardH - gap;
+    if (top < 64) {
+      top = Math.min(window.innerHeight - cardH - 12, anchor.rect.bottom + gap);
+    }
 
-    const arrowLeft = Math.max(20, Math.min(cardW - 20, anchorCenterX - left));
-    setPos({ top, left, placedAbove, arrowLeft });
-  }, [anchor, cleanedSnippet]);
+    setPos({ top, left });
+  }, [anchor]);
 
   if (!anchor) return null;
-  const { citation } = anchor;
-  const loc =
-    citation.end_line > citation.start_line
-      ? `§${citation.section_no} · L${citation.start_line}–${citation.end_line}`
-      : `§${citation.section_no} · L${citation.start_line}`;
 
   return (
     <div
       ref={cardRef}
-      style={{ top: pos.top, left: pos.left, width: Math.min(392, window.innerWidth - 24) }}
-      className="animate-pop-in fixed z-50 rounded-2xl border border-line bg-surface p-4 shadow-popover"
+      style={{ top: pos.top, left: pos.left, width: "min(360px, calc(100vw - 24px))" }}
+      className="animate-pop-in fixed z-50"
       role="dialog"
-      aria-label={`原文核验 ${citation.marker}`}
+      aria-label={t.citationTitleAria(anchor.citation.marker)}
     >
-      {/* Pointer arrow */}
-      <div
-        style={{ left: pos.arrowLeft - 6 }}
-        className={[
-          "pointer-events-none absolute h-3 w-3 rotate-45 border-line bg-surface",
-          pos.placedAbove ? "-bottom-1.5 border-b border-r" : "-top-1.5 border-l border-t",
-        ].join(" ")}
+      <CitationCard
+        citation={anchor.citation}
+        onClose={onClose}
+        onOpenSection={onOpenSection}
       />
-
-      {/* Document & Line Header */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex items-center gap-2">
-          <FileText className="h-4 w-4 shrink-0 text-ink-secondary" />
-          <span
-            className="truncate text-[13.5px] font-semibold text-ink"
-            title={citation.doc_title}
-          >
-            {citation.doc_title}
-          </span>
-          <span className="shrink-0 font-mono text-[12px] font-medium text-ink-muted">
-            · {loc}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="-mr-1 -mt-1 rounded-lg p-1 text-ink-muted transition hover:bg-subtle hover:text-ink"
-          aria-label="关闭核验浮卡"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
-
-      {/* Leaf Section Heading */}
-      {sectionLabel && (
-        <div
-          className="mt-1.5 truncate pl-6 text-[12px] font-medium text-ink-secondary"
-          title={citation.heading}
-        >
-          {sectionLabel}
-        </div>
-      )}
-
-      {/* Rendered Markdown Quote Excerpt (zero raw ## or ** clutter) */}
-      <div className="scrollbar-thin mt-3 max-h-44 overflow-y-auto border-l-[2.5px] border-line-strong pl-3 pr-1">
-        <MarkdownView content={cleanedSnippet} variant="popover" />
-      </div>
-
-      {/* Footer Actions */}
-      <div className="mt-3 flex items-center justify-between border-t border-line/60 pt-2.5">
-        <span className="rounded-md bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] font-semibold text-accent">
-          [{citation.marker}]
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            onClose();
-            onOpenSection(citation);
-          }}
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12.5px] font-semibold text-accent transition hover:bg-accent-soft"
-        >
-          <span>Open Section</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
-      </div>
     </div>
   );
 }

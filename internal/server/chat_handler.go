@@ -250,10 +250,13 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 
 	var partialBuf strings.Builder
 	emit := func(ev agent.Event) error {
-		if ev.Type == "delta" {
+		switch ev.Type {
+		case "delta":
 			if m, ok := ev.Data.(map[string]string); ok {
 				partialBuf.WriteString(m["content"])
 			}
+		case "answer_reset":
+			partialBuf.Reset()
 		}
 		return writeSSE(ev.Type, ev.Data)
 	}

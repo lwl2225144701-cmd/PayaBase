@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PayaBase · 陶瓷雪白与深海宝石蓝样式模版</title>
+  <style>
+    :root {
+      /* Surface & Canvas */
+      --canvas-edge: #F6F8FC;
+      --canvas-core: #FFFFFF;
+      --surface-card: rgba(255, 255, 255, 0.96);
+      --surface-band: #F7F9FD;
+      --surface-user-bubble: #F1F5FA;
+      --surface-track: rgba(235, 240, 247, 0.85);
+
+      /* Ink Hierarchy */
+      --ink-primary: #0F172A;
+      --ink-body: #1E293B;
+      --ink-muted: #64748B;
+      --ink-subtle: #94A3B8;
+
+      /* Deep Sapphire Enamel Accent */
+      --sapphire-top: #284CB0;
+      --sapphire-bottom: #162B66;
+      --sapphire-solid: #1E3A8A;
+      --status-ready: #10B981;
+
+      /* Borders */
+      --border-hairline: rgba(15, 23, 42, 0.06);
+      --border-card: #DCE3EE;
+      --border-input: #D8E1EE;
+
+      /* Typography — 1. 精密原生流 */
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--font-sans);
+      color: var(--ink-primary);
+      background: radial-gradient(ellipse 85% 55% at 50% 0%, #F1F5FC 0%, #F7F9FC 38%, #FFFFFF 100%);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+      font-variant-numeric: tabular-nums;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    button { font-family: inherit; border: none; background: transparent; cursor: pointer; color: inherit; }
+
+    .hidden { display: none !important; }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    /* Top Header (52px Fixed) */
+    .topbar {
+      flex-shrink: 0;
+      height: 52px;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(248, 250, 253, 0.82);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--border-hairline);
+      z-index: 30;
+    }
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-name {
+      font-weight: 600;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+    }
+    .slash { color: #CBD5E1; font-size: 14px; user-select: none; }
+
+    .ghost-btn {
+      color: #475569;
+      padding: 5px 9px;
+      border-radius: 8px;
+      font-size: 13px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .ghost-btn:hover { background: rgba(15, 23, 42, 0.045); color: var(--ink-primary); }
+    .ghost-btn.strong { color: var(--ink-primary); font-weight: 500; }
+    .ghost-btn.accent { color: var(--sapphire-solid); font-weight: 500; }
+
+    .dot-ready {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--status-ready);
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    /* Jewel-like Sapphire Enamel */
+    .sapphire-enamel {
+      background: linear-gradient(180deg, var(--sapphire-top) 0%, var(--sapphire-bottom) 100%);
+      color: #FFFFFF;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.28),
+        0 3px 10px rgba(22, 43, 102, 0.24),
+        0 1px 2px rgba(15, 23, 42, 0.14);
+      transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+    }
+    .sapphire-enamel:hover {
+      filter: brightness(1.07);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.34),
+        0 5px 14px rgba(22, 43, 102, 0.30),
+        0 1px 3px rgba(15, 23, 42, 0.16);
+    }
+    .sapphire-enamel:active { transform: scale(0.97); }
+
+    /* Sticky Sub-Nav Row */
+    .subnav {
+      flex-shrink: 0;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      z-index: 20;
+      transition: background 0.2s ease, border-color 0.2s ease;
+      border-bottom: 1px solid transparent;
+    }
+    .subnav.scrolled {
+      background: rgba(248, 250, 253, 0.86);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom-color: rgba(15, 23, 42, 0.07);
+    }
+    .subnav-spacer { width: 180px; flex-shrink: 0; }
+    .subnav-actions {
+      width: 180px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 4px;
+    }
+
+    /* Recessed macOS Sequoia Segmented Track */
+    .recessed-track {
+      background: var(--surface-track);
+      box-shadow:
+        inset 0 1px 2px rgba(15, 23, 42, 0.065),
+        0 1px 0 rgba(255, 255, 255, 0.9);
+      border: 1px solid rgba(15, 23, 42, 0.05);
+      border-radius: 12px;
+      padding: 3px;
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .mode-tab {
+      padding: 6px 14px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .mode-tab:hover { color: var(--ink-primary); }
+    .mode-tab.active {
+      background: #FFFFFF;
+      color: var(--ink-primary);
+      box-shadow:
+        0 1px 3px rgba(15, 23, 42, 0.08),
+        0 1px 1px rgba(15, 23, 42, 0.04),
+        inset 0 1px 0 #FFFFFF;
+    }
+
+    /* Main Scrollable Viewport */
+    .viewport {
+      flex: 1;
+      overflow-y: auto;
+      position: relative;
+    }
+
+    /* Ceramic Cards & Input Capsule */
+    .ceramic-card {
+      background: var(--surface-card);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--border-card);
+      border-radius: 16px;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.95),
+        0 1px 2px rgba(15, 23, 42, 0.03),
+        0 8px 24px rgba(15, 23, 42, 0.05),
+        0 20px 44px rgba(30, 58, 138, 0.035);
+    }
+
+    .input-capsule {
+      background: #FFFFFF;
+      border: 1px solid var(--border-input);
+      border-radius: 16px;
+      box-shadow:
+        0 0 0 4px rgba(30, 58, 138, 0.028),
+        inset 0 1px 0 #FFFFFF,
+        0 2px 6px rgba(15, 23, 42, 0.04),
+        0 12px 32px rgba(15, 23, 42, 0.06);
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .input-capsule:focus-within {
+      border-color: rgba(30, 58, 138, 0.35);
+      box-shadow:
+        0 0 0 4px rgba(30, 58, 138, 0.06),
+        0 4px 12px rgba(15, 23, 42, 0.05),
+        0 16px 36px rgba(30, 58, 138, 0.07);
+    }
+
+    /* Chat View Grid */
+    .chat-container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 16px 24px 148px;
+      display: grid;
+      grid-template-columns: 1fr minmax(0, 660px) 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+    .chat-stream { display: flex; flex-direction: column; gap: 24px; }
+    .user-row { display: flex; justify-content: flex-end; }
+    .user-bubble {
+      background: var(--surface-user-bubble);
+      border: 1px solid rgba(15, 23, 42, 0.06);
+      color: var(--ink-primary);
+      padding: 10px 16px;
+      border-radius: 16px 6px 16px 16px;
+      font-size: 14.5px;
+      line-height: 1.6;
+      max-width: 85%;
+    }
+
+    .trace-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--ink-muted);
+      margin-bottom: 14px;
+    }
+    .trace-btn:hover { color: var(--ink-primary); }
+    .trace-box {
+      background: #F8FAFD;
+      border: 1px solid #E2E8F0;
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 12px;
+      color: #475569;
+      line-height: 1.7;
+      margin-bottom: 16px;
+    }
+
+    .reading-body {
+      font-size: 14.5px;
+      line-height: 1.78;
+      color: var(--ink-body);
+    }
+    .reading-body p { margin-bottom: 14px; }
+    .reading-body ul { padding-left: 20px; display: flex; flex-direction: column; gap: 12px; }
+    .reading-body strong { color: var(--ink-primary); font-weight: 600; }
+
+    /* Citation Pills */
+    .cite-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1;
+      padding: 3px 6px;
+      border-radius: 5px;
+      margin: 0 2px;
+      vertical-align: 1px;
+      background: #EFF3F9;
+      color: #334155;
+      border: 1px solid rgba(15, 23, 42, 0.06);
+      transition: all 0.15s ease;
+    }
+    .cite-pill:hover { background: #E2EAF6; color: var(--sapphire-solid); }
+    .cite-pill.active {
+      background: linear-gradient(180deg, var(--sapphire-top) 0%, var(--sapphire-bottom) 100%);
+      color: #FFFFFF;
+      border-color: transparent;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 6px rgba(22, 43, 102, 0.28);
+    }
+
+    /* Right Margin Citation Popover */
+    .popover-wrap { position: sticky; top: 8px; max-width: 330px; width: 100%; }
+    .popover-head {
+      background: var(--surface-band);
+      border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+      padding: 11px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-radius: 16px 16px 0 0;
+    }
+    .popover-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .popover-badge { font-size: 11px; font-weight: 500; padding: 2px 7px; border-radius: 6px; flex-shrink: 0; }
+    .popover-file { font-size: 12.5px; font-weight: 600; color: var(--ink-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .popover-lines {
+      font-size: 11px;
+      color: var(--ink-muted);
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      padding: 2px 6px;
+      border-radius: 5px;
+      flex-shrink: 0;
+    }
+    .popover-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .popover-section { font-size: 12px; font-weight: 500; color: var(--ink-muted); }
+    .popover-text { font-size: 13.5px; line-height: 1.75; color: #475569; }
+    .highlight-quote {
+      background: linear-gradient(90deg, rgba(235, 243, 255, 0.92) 0%, rgba(241, 246, 255, 0.55) 100%);
+      border-left: 2.5px solid var(--sapphire-solid);
+      padding: 8px 10px 8px 12px;
+      border-radius: 0 6px 6px 0;
+      color: var(--ink-primary);
+      font-size: 13.5px;
+      line-height: 1.75;
+    }
+    .popover-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 4px;
+      font-size: 12.5px;
+    }
+    .link-sapphire { color: var(--sapphire-solid); font-weight: 500; }
+
+    /* Welcome Hub */
+    .welcome-wrap {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 56px 24px 64px;
+    }
+    .welcome-head { text-align: center; margin-bottom: 28px; }
+    .welcome-meta { font-size: 12px; color: var(--ink-muted); margin-bottom: 10px; }
+    .welcome-title { font-size: 28px; font-weight: 600; letter-spacing: -0.022em; color: var(--ink-primary); }
+
+    .hero-input { padding: 16px; margin-bottom: 20px; }
+    .hero-textarea {
+      width: 100%;
+      border: none;
+      outline: none;
+      resize: none;
+      font-family: inherit;
+      font-size: 14.5px;
+      line-height: 1.6;
+      color: var(--ink-primary);
+      background: transparent;
+    }
+    .hero-textarea::placeholder { color: var(--ink-subtle); }
+    .input-footer { display: flex; align-items: center; justify-content: space-between; padding-top: 10px; }
+
+    .scope-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      color: #475569;
+      background: #F3F6FA;
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      padding: 4px 10px;
+      border-radius: 8px;
+    }
+    .send-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .deliverable-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 24px; }
+    .deliverable-card {
+      padding: 16px;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      transition: border-color 0.15s ease;
+    }
+    .deliverable-card:hover { border-color: rgba(30, 58, 138, 0.3); }
+    .deliverable-card-title { font-size: 14px; font-weight: 600; color: var(--ink-primary); display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .deliverable-card-sub { font-size: 12.5px; color: var(--ink-muted); }
+
+    .starter-list { border-top: 1px solid rgba(15, 23, 42, 0.07); border-bottom: 1px solid rgba(15, 23, 42, 0.07); }
+    .starter-item {
+      width: 100%;
+      padding: 14px 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      text-align: left;
+      font-size: 14px;
+      color: var(--ink-body);
+      border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+    }
+    .starter-item:last-child { border-bottom: none; }
+    .starter-item:hover { background: rgba(15, 23, 42, 0.02); color: var(--ink-primary); }
+
+    /* Bottom Docked Input Capsule */
+    .bottom-dock {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 28px 24px 16px;
+      background: linear-gradient(to top, rgba(255, 255, 255, 0.98) 55%, rgba(255, 255, 255, 0) 100%);
+      pointer-events: none;
+      z-index: 20;
+    }
+    .bottom-dock-inner { max-width: 660px; margin: 0 auto; pointer-events: auto; }
+    .dock-capsule { padding: 12px 16px; display: flex; align-items: flex-end; gap: 12px; }
+    .dock-input {
+      width: 100%;
+      border: none;
+      outline: none;
+      font-family: inherit;
+      font-size: 14px;
+      color: var(--ink-primary);
+      background: transparent;
+      margin-bottom: 8px;
+    }
+    .dock-input::placeholder { color: var(--ink-subtle); }
+
+    /* Deliverable Panel */
+    .deliverable-panel { max-width: 760px; margin: 0 auto; padding: 16px 24px 64px; }
+    .deliverable-panel-inner { padding: 24px; }
+    .deliverable-panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+    }
+
+    @media (max-width: 980px) {
+      .chat-container { grid-template-columns: 1fr; }
+      .subnav-spacer, .subnav-actions { display: none; }
+      .deliverable-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand-mark sapphire-enamel">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L3.5 7v10L12 22l8.5-5V7L12 2z"></path>
+          <path d="M12 22V12"></path>
+          <path d="M20.5 7L12 12 3.5 7"></path>
+        </svg>
+      </div>
+      <span class="brand-name">PayaBase</span>
+      <span class="slash">/</span>
+      <button type="button" class="ghost-btn strong">AI Agent 架构与工程专题 (2026) ⌄</button>
+      <button type="button" class="ghost-btn">6 篇资料</button>
+      <button type="button" class="ghost-btn">+ 导入</button>
+    </div>
+    <div class="topbar-right">
+      <button type="button" class="ghost-btn"><span class="dot-ready"></span><span class="mono">opengo</span> ⌄</button>
+      <button type="button" id="viewSwitchBtn" class="ghost-btn accent">切至欢迎态</button>
+    </div>
+  </header>
+
+  <div id="subNavBar" class="subnav">
+    <div class="subnav-spacer"></div>
+    <nav class="recessed-track">
+      <button type="button" data-tab="qa" class="mode-tab active">问答</button>
+      <button type="button" data-tab="summary" class="mode-tab">一页综述</button>
+      <button type="button" data-tab="rules" class="mode-tab">规则速查</button>
+      <button type="button" data-tab="conflicts" class="mode-tab"><span class="dot-ready"></span>冲突对比</button>
+      <button type="button" data-tab="cards" class="mode-tab">核查闪卡</button>
+    </nav>
+    <div class="subnav-actions">
+      <button type="button" class="ghost-btn">历史 (3) ⌄</button>
+      <button type="button" id="newChatBtn" class="ghost-btn strong">+ 新对话</button>
+    </div>
+  </div>
+
+  <main id="scrollViewport" class="viewport">
+    <!-- Active Chat State -->
+    <section id="chatView" class="chat-container">
+      <div></div>
+      <div class="chat-stream">
+        <div class="user-row">
+          <div class="user-bubble">MCP 与 Google A2A 协议的定位边界是什么？</div>
+        </div>
+        <article>
+          <button type="button" id="traceToggleBtn" class="trace-btn">
+            <span style="width:6px;height:6px;border-radius:99px;background:#1E3A8A;opacity:.7;display:inline-block;"></span>
+            <span>已完成 FTS5 检索 · 精读 2 篇文档 3 个章节 · <span class="mono">14ms</span> ⌄</span>
+          </button>
+          <div id="traceDetails" class="trace-box mono hidden">
+            <div>1. search_kb("MCP Google A2A 协议 边界") → 6 hits (3.2ms)</div>
+            <div>2. read_section(02-mcp-protocol-spec.md, L18-L31) → S1</div>
+            <div>3. read_section(03-google-a2a-protocol.md, L48-L62) → S2</div>
+            <div>4. read_section(06-production-context-eval.md, L104-L118) → S3</div>
+          </div>
+          <div class="reading-body">
+            <p>两者并非替代关系，而是分属<strong>垂直工具接入</strong>与<strong>水平智能体协作</strong>两个互补层级：</p>
+            <ul>
+              <li><strong>MCP（Model Context Protocol）</strong> <button type="button" class="cite-pill" data-cite="S1">S1</button>：聚焦于「模型到本地 / 私有工具」的标准化上下文接入，通过统一的 Server/Client 规范解决单个 Agent 调用数据库、文件系统与外部 API 的碎片化问题。</li>
+              <li><strong>Google A2A（Agent2Agent）</strong> <button type="button" class="cite-pill active" data-cite="S2">S2</button>：聚焦于「跨智能体协作与异步任务委派」，通过公开的 Agent Card 发现彼此能力，并基于长周期 Task 状态机完成多 Agent 协商。</li>
+              <li><strong>生产级协同模式</strong> <button type="button" class="cite-pill" data-cite="S1">S1</button><button type="button" class="cite-pill" data-cite="S3">S3</button>：工程实践通常用 A2A 编排跨团队智能体网络，而在每个独立 Agent 内部用 MCP 连接具体工具与数据源。</li>
+            </ul>
+          </div>
+        </article>
+      </div>
+
+      <aside class="popover-wrap">
+        <div class="ceramic-card">
+          <div class="popover-head">
+            <div class="popover-head-left">
+              <span id="citeBadge" class="popover-badge sapphire-enamel mono">S2</span>
+              <span id="citeFile" class="popover-file">03-google-a2a-protocol.md</span>
+            </div>
+            <span id="citeLines" class="popover-lines mono">L48–L62</span>
+          </div>
+          <div class="popover-body">
+            <div id="citeSection" class="popover-section">§ 2.1 协议定位与 MCP 边界</div>
+            <div id="citeContext" class="popover-text">在多 Agent 协同体系中，A2A 协议主要解决跨主体任务委派与协议协商问题。</div>
+            <div id="citeQuote" class="highlight-quote">A2A 与 MCP 互补：MCP 负责将单个 Agent 连接到工具与数据源，A2A 则通过 Agent Card 与异步任务实现跨智能体协作，打破单一模型工具集上限。</div>
+            <div class="popover-foot">
+              <span class="link-sapphire">查看完整章节 →</span>
+              <span class="mono" style="font-size:10.5px;color:#94A3B8;">FTS5 原文直引</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- Welcome Hub State -->
+    <section id="welcomeView" class="welcome-wrap hidden">
+      <div class="welcome-head">
+        <div class="welcome-meta mono">SQLite FTS5 · 6 篇资料 · 40 章节 · 1.4 万字就绪</div>
+        <h1 class="welcome-title">AI Agent 架构与工程专题 (2026)</h1>
+      </div>
+
+      <div class="input-capsule hero-input">
+        <textarea rows="2" class="hero-textarea" placeholder="向当前知识库提问，或输入 @ 限定文档范围..."></textarea>
+        <div class="input-footer">
+          <button type="button" class="scope-pill">@ 全部 6 篇 ⌄</button>
+          <button type="button" id="welcomeSendBtn" class="send-btn sapphire-enamel" title="发送">↑</button>
+        </div>
+      </div>
+
+      <div class="deliverable-grid">
+        <button type="button" data-jump="conflicts" class="ceramic-card deliverable-card">
+          <div>
+            <div class="deliverable-card-title"><span class="dot-ready"></span>冲突对比</div>
+            <div class="deliverable-card-sub">已发现 3 处协议与架构差异</div>
+          </div>
+          <span style="color:#94A3B8;">→</span>
+        </button>
+        <button type="button" data-jump="summary" class="ceramic-card deliverable-card">
+          <div>
+            <div class="deliverable-card-title">一页综述</div>
+            <div class="deliverable-card-sub">一键提炼 6 篇核心脉络</div>
+          </div>
+          <span style="color:#94A3B8;">→</span>
+        </button>
+      </div>
+
+      <div class="starter-list">
+        <button type="button" class="starter-item"><span>对比 LangGraph 与 OpenAI Agents SDK 的状态持久化差异</span><span style="color:#94A3B8;">↗</span></button>
+        <button type="button" class="starter-item"><span>MCP 与 Google A2A 协议的定位边界是什么？</span><span style="color:#94A3B8;">↗</span></button>
+        <button type="button" class="starter-item"><span>汇总 6 篇文档中关于上下文评估与 OWASP 安全的关键指标</span><span style="color:#94A3B8;">↗</span></button>
+      </div>
+    </section>
+
+    <!-- Deliverable View -->
+    <section id="deliverableView" class="deliverable-panel hidden">
+      <div class="ceramic-card deliverable-panel-inner">
+        <div class="deliverable-panel-head">
+          <div>
+            <h2 id="deliverableTitle" style="font-size:19px;font-weight:600;letter-spacing:-0.02em;">冲突对比</h2>
+            <p id="deliverableSubtitle" style="font-size:12.5px;color:#64748B;margin-top:3px;">跨 6 篇资料自动提取</p>
+          </div>
+          <button type="button" id="backToQaBtn" class="ghost-btn accent">返回问答 →</button>
+        </div>
+        <div id="deliverableBody" class="reading-body"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="chatBottomDock" class="bottom-dock">
+    <div class="bottom-dock-inner">
+      <div class="input-capsule dock-capsule">
+        <div style="flex:1;">
+          <input type="text" class="dock-input" placeholder="继续追问，或输入 @ 切换文档范围..." />
+          <button type="button" class="scope-pill">@ 全部 6 篇 ⌄</button>
+        </div>
+        <button type="button" class="send-btn sapphire-enamel" title="发送">↑</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CITATIONS = {
+      S1: {
+        badge: 'S1', file: '02-mcp-protocol-spec.md', lines: 'L18–L31',
+        section: '§ 1.2 MCP 架构边界与工具调用',
+        context: 'MCP 将大语言模型与外部工具之间的集成抽象为标准的 Host–Client–Server 通信协议。',
+        quote: 'MCP 专注于垂直方向的上下文供给：让单个 Agent 通过统一 JSON-RPC 接口安全访问本地文件、数据库与业务 API，消除 M×N 适配成本。'
+      },
+      S2: {
+        badge: 'S2', file: '03-google-a2a-protocol.md', lines: 'L48–L62',
+        section: '§ 2.1 协议定位与 MCP 边界',
+        context: '在多 Agent 协同体系中，A2A 协议主要解决跨主体任务委派与协议协商问题。',
+        quote: 'A2A 与 MCP 互补：MCP 负责将单个 Agent 连接到工具与数据源，A2A 则通过 Agent Card 与异步任务实现跨智能体协作，打破单一模型工具集上限。'
+      },
+      S3: {
+        badge: 'S3', file: '06-production-context-eval.md', lines: 'L104–L118',
+        section: '§ 4.3 生产级多智能体分层模式',
+        context: '在真实企业部署中，工具编排与跨团队协作往往分别落在不同抽象层。',
+        quote: '最佳实践是「外层 A2A + 内层 MCP」：跨部门 Agent 之间通过 A2A 交换任务产物，每个 Agent 内部仍通过 MCP 挂载私有工具与知识库检索。'
+      }
+    };
+
+    const DELIVERABLES = {
+      summary: { title: '一页综述 · AI Agent 架构与工程专题 (2026)', subtitle: '基于 6 篇资料 40 章节提炼', html: '<p>2026 年的 Agent 工程范式已从单轮 Prompt 编排转向<strong>协议标准化 + 状态持久化 + 闭环评估</strong>三层体系。</p>' },
+      rules: { title: '规则速查 · 生产上线红线清单', subtitle: '提取自 OWASP 安全与上下文工程文档', html: '<ul><li><strong>引用可验证</strong>：高风险结论必须附带精确章节与行号引用。</li><li><strong>状态可回放</strong>：长周期写操作必须启用 Checkpoint 持久化。</li></ul>' },
+      conflicts: { title: '冲突对比 · 已发现 3 处协议与架构差异', subtitle: '自动交叉比对 6 篇文档的关键设计主张', html: '<p><strong>差异 1 · 状态管理</strong>：LangGraph 主张显式图与 Checkpoint 持久化；OpenAI Agents SDK 偏向轻量 Handoff 传递。</p><p><strong>差异 2 · 协议层级</strong>：MCP 面向垂直工具接入，A2A 面向水平跨智能体委派。</p>' },
+      cards: { title: '核查闪卡 · 关键概念快速自测', subtitle: '用于备考复盘或上线前逐项核对', html: '<p><strong>Q：为什么 A2A 不直接复用 MCP？</strong><br/>MCP 将下游抽象为确定性工具，而 A2A 面向拥有独立推理与异步长任务的自治智能体。</p>' }
+    };
+
+    let currentView = 'chat';
+
+    function setView(view) {
+      currentView = view;
+      document.getElementById('chatView').classList.toggle('hidden', view !== 'chat');
+      document.getElementById('welcomeView').classList.toggle('hidden', view !== 'welcome');
+      document.getElementById('deliverableView').classList.toggle('hidden', view !== 'deliverable');
+      document.getElementById('chatBottomDock').classList.toggle('hidden', view !== 'chat');
+      document.getElementById('viewSwitchBtn').textContent = view === 'welcome' ? '切至对话态' : '切至欢迎态';
+    }
+
+    function selectTab(tab) {
+      document.querySelectorAll('.mode-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+      if (tab === 'qa') {
+        setView('chat');
+      } else {
+        const d = DELIVERABLES[tab];
+        document.getElementById('deliverableTitle').textContent = d.title;
+        document.getElementById('deliverableSubtitle').textContent = d.subtitle;
+        document.getElementById('deliverableBody').innerHTML = d.html;
+        setView('deliverable');
+      }
+    }
+
+    document.querySelectorAll('.mode-tab').forEach(b => b.addEventListener('click', () => selectTab(b.dataset.tab)));
+    document.querySelectorAll('.cite-pill').forEach(b => b.addEventListener('click', () => {
+      const c = CITATIONS[b.dataset.cite];
+      if (!c) return;
+      document.querySelectorAll('.cite-pill').forEach(p => p.classList.toggle('active', p.dataset.cite === b.dataset.cite));
+      document.getElementById('citeBadge').textContent = c.badge;
+      document.getElementById('citeFile').textContent = c.file;
+      document.getElementById('citeLines').textContent = c.lines;
+      document.getElementById('citeSection').textContent = c.section;
+      document.getElementById('citeContext').textContent = c.context;
+      document.getElementById('citeQuote').textContent = c.quote;
+    }));
+    document.querySelectorAll('.starter-item').forEach(b => b.addEventListener('click', () => selectTab('qa')));
+    document.querySelectorAll('.deliverable-card').forEach(b => b.addEventListener('click', () => selectTab(b.dataset.jump)));
+    document.getElementById('backToQaBtn').addEventListener('click', () => selectTab('qa'));
+    document.getElementById('welcomeSendBtn').addEventListener('click', () => selectTab('qa'));
+    document.getElementById('newChatBtn').addEventListener('click', () => setView('welcome'));
+    document.getElementById('viewSwitchBtn').addEventListener('click', () => setView(currentView === 'welcome' ? 'chat' : 'welcome'));
+    document.getElementById('traceToggleBtn').addEventListener('click', () => document.getElementById('traceDetails').classList.toggle('hidden'));
+
+    const vp = document.getElementById('scrollViewport');
+    const subNav = document.getElementById('subNavBar');
+    vp.addEventListener('scroll', () => subNav.classList.toggle('scrolled', vp.scrollTop > 8));
+  </script>
+</body>
+</html>

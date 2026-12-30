@@ -285,6 +285,7 @@ export interface ChatStreamCallbacks {
   onScope?: (meta: ScopeMeta) => void;
   onToolStart?: (tool: string, args: string) => void;
   onToolEnd?: (item: ToolTraceItem) => void;
+  onAnswerReset?: (note: string) => void;
   onDelta?: (content: string) => void;
   onCitations?: (citations: Citation[]) => void;
   onDone?: (meta: {
