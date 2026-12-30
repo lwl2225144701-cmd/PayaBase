@@ -212,4 +212,25 @@ func TestRunnerToolPathMultiRoundAndDedup(t *testing.T) {
 	if res.ScopeMeta == nil || res.ScopeMeta.ScopedDocs != 1 || res.ScopeMeta.TotalDocs != 1 {
 		t.Errorf("unexpected scope meta: %+v", res.ScopeMeta)
 	}
+	if res.Trace == nil {
+		t.Fatal("expected a persisted trace")
+	}
+	if res.Trace.LLMCalls != 3 || res.Trace.ToolRounds != 2 {
+		t.Errorf("unexpected trace call counts: llm=%d tools=%d", res.Trace.LLMCalls, res.Trace.ToolRounds)
+	}
+	if res.Trace.CitationCount != 2 || res.Trace.HallucinatedCitationCount != 1 {
+		t.Errorf("unexpected trace citation counts: %+v", res.Trace)
+	}
+	var ftsStatus, readStatus string
+	for _, s := range res.Trace.Spans {
+		switch s.Key {
+		case "fts":
+			ftsStatus = s.Status
+		case "read":
+			readStatus = s.Status
+		}
+	}
+	if ftsStatus != "ok" || readStatus != "ok" {
+		t.Errorf("tool path should mark fts/read as observed, got fts=%q read=%q", ftsStatus, readStatus)
+	}
 }

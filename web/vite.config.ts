@@ -7,10 +7,16 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      "react-router-dom": path.resolve(__dirname, "./node_modules/react-router-dom"),
+      "lucide-react": path.resolve(__dirname, "./node_modules/lucide-react"),
+      "react": path.resolve(__dirname, "./node_modules/react"),
     },
   },
   server: {
     port: 5173,
+    fs: {
+      allow: [path.resolve(__dirname, "..")],
+    },
     proxy: {
       "/api": {
         target: "http://127.0.0.1:8080",

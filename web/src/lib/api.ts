@@ -10,12 +10,16 @@ import type {
   DeliverableStreamCallbacks,
   DocSection,
   DocumentItem,
+  EvalDataset,
+  EvalRun,
   KnowledgeBase,
   ModelFormPayload,
   ModelView,
   ScopeMeta,
   SearchResponse,
   ToolTraceItem,
+  TraceListResponse,
+  TraceRecord,
 } from "@/types";
 
 const TOKEN_STORAGE_KEY = "payabase_access_token";
@@ -296,6 +300,40 @@ export const api = {
     request<{ conversation: Conversation; messages: ChatMessage[] }>(
       `/api/conversations/${encodeURIComponent(convId)}`
     ),
+
+  // ===== Call Traces (M1) =====
+  listTraces: (params?: {
+    kind?: "ask" | "deliverable" | "";
+    kb_id?: string;
+    conversation_id?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.kind) q.set("kind", params.kind);
+    if (params?.kb_id) q.set("kb_id", params.kb_id);
+    if (params?.conversation_id) q.set("conversation_id", params.conversation_id);
+    if (params?.limit !== undefined) q.set("limit", String(params.limit));
+    if (params?.offset !== undefined) q.set("offset", String(params.offset));
+    const suffix = q.toString();
+    return request<TraceListResponse>(`/api/traces${suffix ? `?${suffix}` : ""}`);
+  },
+  getTrace: (traceId: string) =>
+    request<TraceRecord>(`/api/traces/${encodeURIComponent(traceId)}`),
+
+  // ===== Benchmarks & Datasets (eval/bench) =====
+  listEvalDatasets: () => request<{ datasets: EvalDataset[] }>("/api/eval/datasets"),
+  createEvalDataset: (dataset: Partial<EvalDataset> & { name: string; cases: EvalDataset["cases"] }) =>
+    request<EvalDataset>("/api/eval/datasets", { method: "POST", body: JSON.stringify(dataset) }),
+  listEvalRuns: (params?: { dataset_id?: string; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.dataset_id) q.set("dataset_id", params.dataset_id);
+    if (params?.limit !== undefined) q.set("limit", String(params.limit));
+    const suffix = q.toString();
+    return request<{ runs: EvalRun[] }>(`/api/eval/runs${suffix ? `?${suffix}` : ""}`);
+  },
+  createEvalRun: (payload: { dataset_id: string; model_id: string; model_label?: string; level?: "full" | "fts_only" }) =>
+    request<EvalRun>("/api/eval/runs", { method: "POST", body: JSON.stringify(payload) }),
   updateConversation: (
     convId: string,
     payload: { title?: string; kb_id?: string; model_id?: string }
@@ -361,6 +399,8 @@ export const api = {
               latency_ms: number;
               fast_path: boolean;
               scope_meta?: ScopeMeta;
+              trace_id?: string;
+              trace?: TraceRecord;
             }
           );
           break;

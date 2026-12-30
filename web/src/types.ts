@@ -141,6 +141,144 @@ export interface ChatMessage {
   latency_ms: number;
   created_at: string;
   fast_path?: boolean;
+  trace?: TraceRecord;
+}
+
+export interface TraceSpan {
+  key: string;
+  label: string;
+  duration_ms: number;
+  status: "ok" | "skipped" | "error" | string;
+  detail?: string;
+}
+
+export interface TraceRecord {
+  id: string;
+  kind: "ask" | "deliverable" | string;
+  kb_id: string;
+  conversation_id?: string;
+  message_id?: string;
+  label: string;
+  model_label: string;
+  status: "ok" | "error" | "canceled" | string;
+  error_message?: string;
+  total_ms: number;
+  ttft_ms: number;
+  llm_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  usage_reported: boolean;
+  citation_count: number;
+  hallucinated_citation_count: number;
+  tool_rounds: number;
+  fast_path: boolean;
+  spans: TraceSpan[];
+  citations?: Citation[];
+  evidence?: Citation[];
+  created_at: string;
+}
+
+export interface TraceListResponse {
+  traces: TraceRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+// ==================== Benchmarks & Datasets ====================
+
+export interface EvalExpectedSection {
+  doc_title: string;
+  section_no: number;
+}
+
+export interface EvalCase {
+  id: string;
+  code: string;
+  type: "Fact" | "Cross-Doc" | "Trap" | string;
+  question: string;
+  expected_sections: EvalExpectedSection[];
+  required_facts: string[];
+  expected_behavior: "answer" | "refuse" | string;
+}
+
+export interface EvalDataset {
+  id: string;
+  name: string;
+  description: string;
+  kb_id: string;
+  cases: EvalCase[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvalExpectedSectionResult extends EvalExpectedSection {
+  retrieved: boolean;
+  retrieved_at_5: boolean;
+}
+
+export interface EvalFactResult {
+  text: string;
+  hit: boolean;
+}
+
+export interface EvalCaseItem {
+  id: string;
+  code: string;
+  title: string;
+  type: string;
+  question: string;
+  status: "PASS" | "FAIL" | string;
+  passed: boolean;
+  expected_sections: EvalExpectedSectionResult[];
+  required_facts: EvalFactResult[];
+  answer: string;
+  citations: Citation[];
+  evidence: Citation[];
+  issues: string[];
+  spans: TraceSpan[];
+  trace_id: string;
+  model_label: string;
+  total_ms: number;
+  ttft_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  llm_calls: number;
+  tool_rounds: number;
+  usage_reported: boolean;
+  fast_path: boolean;
+  hallucinated_count: number;
+  citation_count: number;
+  retrieval_only?: boolean;
+}
+
+export interface EvalRunMetrics {
+  pass_rate: number;
+  passed_n: number;
+  total_n: number;
+  grounded: number;
+  blocked_n: number;
+  fact_coverage: number;
+  missed_facts_n: number;
+  hit_rate: number;
+  fts_ms: number;
+  p95_ms: number;
+}
+
+export interface EvalRun {
+  id: string;
+  dataset_id: string;
+  dataset_name: string;
+  kb_id: string;
+  model_id: string;
+  model_label: string;
+  status: string;
+  error?: string;
+  metrics: EvalRunMetrics;
+  items: EvalCaseItem[];
+  created_at: string;
 }
 
 export interface ChatStreamCallbacks {
@@ -154,6 +292,8 @@ export interface ChatStreamCallbacks {
     latency_ms: number;
     fast_path: boolean;
     scope_meta?: ScopeMeta;
+    trace_id?: string;
+    trace?: TraceRecord;
   }) => void;
   onError?: (message: string) => void;
 }

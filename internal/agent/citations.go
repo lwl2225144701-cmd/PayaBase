@@ -111,6 +111,56 @@ func (r *CitationRegistry) ExtractUsed(answer string) []db.Citation {
 	return out
 }
 
+// CountUnregistered returns the number of distinct [Sn] markers in answer that
+// do not correspond to any registered evidence. ExtractUsed silently drops
+// these; traces keep the count so users can see hallucinated citations.
+func (r *CitationRegistry) CountUnregistered(answer string) int {
+	if answer == "" {
+		return 0
+	}
+	matches := markerRe.FindAllStringSubmatch(answer, -1)
+	if len(matches) == 0 {
+		return 0
+	}
+	seen := make(map[string]struct{})
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		marker := "S" + m[1]
+		if _, ok := r.byMarker[marker]; ok {
+			continue
+		}
+		seen[marker] = struct{}{}
+	}
+	return len(seen)
+}
+
+// All returns every registered evidence item sorted by marker number.
+func (r *CitationRegistry) All() []db.Citation {
+	if len(r.byMarker) == 0 {
+		return []db.Citation{}
+	}
+	type item struct {
+		num int
+		c   db.Citation
+	}
+	items := make([]item, 0, len(r.byMarker))
+	for marker, c := range r.byMarker {
+		n, err := strconv.Atoi(strings.TrimPrefix(marker, "S"))
+		if err != nil {
+			continue
+		}
+		items = append(items, item{num: n, c: c})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].num < items[j].num })
+	out := make([]db.Citation, len(items))
+	for i := range items {
+		out[i] = items[i].c
+	}
+	return out
+}
+
 func trimRunes(s string, maxLen int) string {
 	runes := []rune(s)
 	if len(runes) <= maxLen {

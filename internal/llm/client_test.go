@@ -3,6 +3,7 @@ package llm
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -116,10 +117,11 @@ func TestOllamaNDJSONStreamingAndDiscovery(t *testing.T) {
 		case "/api/chat":
 			w.Header().Set("Content-Type", "application/x-ndjson")
 			flusher := w.(http.Flusher)
+			time.Sleep(15 * time.Millisecond)
 			lines := []string{
 				`{"message":{"role":"assistant","content":"本地"},"done":false}`,
 				`{"message":{"role":"assistant","content":"流式响应"},"done":false}`,
-				`{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"search_kb","arguments":{"query":"年假"}}}]},"done":true}`,
+				`{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"search_kb","arguments":{"query":"年假"}}}]},"done":true,"prompt_eval_count":12,"eval_count":5}`,
 			}
 			for _, l := range lines {
 				fmt.Fprintln(w, l)
@@ -158,6 +160,12 @@ func TestOllamaNDJSONStreamingAndDiscovery(t *testing.T) {
 	}
 	if got.String() != "本地流式响应" || len(res.ToolCalls) != 1 || res.ToolCalls[0].Name != "search_kb" {
 		t.Errorf("unexpected ollama result: content=%q tools=%+v", res.Content, res.ToolCalls)
+	}
+	if !res.Usage.Reported || res.Usage.PromptTokens != 12 || res.Usage.CompletionTokens != 5 || res.Usage.TotalTokens != 17 {
+		t.Errorf("unexpected ollama usage: %+v", res.Usage)
+	}
+	if res.TTFTMS < 5 {
+		t.Errorf("expected positive ollama TTFT, got %dms", res.TTFTMS)
 	}
 }
 
@@ -213,5 +221,88 @@ func TestOpenCodeSessionHeaderAndUserAgent(t *testing.T) {
 	}
 	if got := req2.Header.Get("x-opencode-session"); got != "" {
 		t.Errorf("non-opencode host should not receive x-opencode-session, got %q", got)
+	}
+}
+
+func TestOpenAIStreamReportsRealUsageAndTTFT(t *testing.T) {
+	var includeUsage bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if opts, ok := body["stream_options"].(map[string]any); ok {
+			includeUsage = opts["include_usage"] == true
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		time.Sleep(15 * time.Millisecond)
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\n")
+		flusher.Flush()
+		fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}}\n\n")
+		flusher.Flush()
+		fmt.Fprint(w, "data: [DONE]\n\n")
+		flusher.Flush()
+	}))
+	defer srv.Close()
+
+	client := NewHTTPClient()
+	res, err := client.ChatStream(
+		context.Background(),
+		ModelConfig{Provider: ProviderOpenAICompatible, BaseURL: srv.URL, ModelName: "m"},
+		[]Message{{Role: "user", Content: "hi"}},
+		nil,
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !includeUsage {
+		t.Error("expected stream_options.include_usage=true in the request")
+	}
+	if !res.Usage.Reported || res.Usage.PromptTokens != 11 || res.Usage.CompletionTokens != 7 || res.Usage.TotalTokens != 18 {
+		t.Errorf("unexpected usage: %+v", res.Usage)
+	}
+	if res.TTFTMS < 5 || res.DurationMS < 5 {
+		t.Errorf("expected positive TTFT/duration, got ttft=%d duration=%d", res.TTFTMS, res.DurationMS)
+	}
+}
+
+func TestOpenAIStreamOptionsRejectedFallback(t *testing.T) {
+	calls := 0
+	sawOptions := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if _, ok := body["stream_options"]; ok {
+			sawOptions = true
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":"unknown field stream_options"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"fallback ok\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	client := NewHTTPClient()
+	res, err := client.ChatStream(
+		context.Background(),
+		ModelConfig{Provider: ProviderOpenAICompatible, BaseURL: srv.URL, ModelName: "m"},
+		[]Message{{Role: "user", Content: "hi"}},
+		nil,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("fallback should succeed: %v", err)
+	}
+	if !sawOptions || calls != 2 {
+		t.Fatalf("expected first request with stream_options then one retry, sawOptions=%v calls=%d", sawOptions, calls)
+	}
+	if res.Content != "fallback ok" {
+		t.Errorf("unexpected content %q", res.Content)
+	}
+	if res.Usage.Reported {
+		t.Errorf("usage should be marked unreported after fallback: %+v", res.Usage)
 	}
 }

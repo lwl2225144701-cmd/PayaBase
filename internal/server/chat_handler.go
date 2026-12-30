@@ -191,6 +191,14 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	modelCfg.SessionID = conv.ID
+	modelLabel := modelCfg.ModelName
+	if effectiveModelID != "" {
+		if m, err := s.store.GetModel(r.Context(), effectiveModelID); err == nil {
+			modelLabel = m.Label
+		}
+	} else if m, err := s.store.GetDefaultModel(r.Context()); err == nil {
+		modelLabel = m.Label
+	}
 
 	// Load recent conversation history BEFORE saving the new user turn.
 	history, err := s.store.GetRecentMessages(r.Context(), conv.ID, 12)
@@ -251,11 +259,13 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, runErr := s.agent.Run(r.Context(), agent.RunRequest{
-		KBID:      effectiveKB,
-		DocIDs:    req.DocIDs,
-		ModelCfg:  modelCfg,
-		History:   history,
-		UserQuery: userMsg,
+		KBID:           effectiveKB,
+		DocIDs:         req.DocIDs,
+		ModelCfg:       modelCfg,
+		History:        history,
+		UserQuery:      userMsg,
+		ConversationID: conv.ID,
+		ModelLabel:     modelLabel,
 	}, emit)
 
 	if runErr != nil {
@@ -281,7 +291,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	msgID := uuid.NewString()
 	saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.store.AddMessage(saveCtx, &db.Message{
+	saveErr := s.store.AddMessage(saveCtx, &db.Message{
 		ID:             msgID,
 		ConversationID: conv.ID,
 		Role:           "assistant",
@@ -290,16 +300,28 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		Citations:      result.Citations,
 		ScopeMeta:      result.ScopeMeta,
 		LatencyMS:      result.LatencyMS,
-	}); err != nil {
-		s.logger.Error("save assistant message failed", "conv_id", conv.ID, "err", err)
+	})
+	if saveErr != nil {
+		s.logger.Error("save assistant message failed", "conv_id", conv.ID, "err", saveErr)
+	} else if result.TraceID != "" {
+		if err := s.traces.UpdateMessageID(saveCtx, result.TraceID, msgID); err != nil {
+			s.logger.Warn("link trace to message failed", "trace_id", result.TraceID, "err", err)
+		} else if result.Trace != nil {
+			result.Trace.MessageID = msgID
+		}
 	}
 
-	_ = writeSSE("done", map[string]any{
+	done := map[string]any{
 		"message_id": msgID,
 		"latency_ms": result.LatencyMS,
 		"fast_path":  result.FastPath,
 		"scope_meta": result.ScopeMeta,
-	})
+	}
+	if result.Trace != nil {
+		done["trace_id"] = result.TraceID
+		done["trace"] = result.Trace
+	}
+	_ = writeSSE("done", done)
 }
 
 func autoTitleFromMessage(msg string) string {

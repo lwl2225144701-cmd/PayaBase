@@ -13,7 +13,9 @@ data/
 
 # ===== Go 编译产物 =====
 bin/
-payabase
+# Ignore only the built binary at the repository root. An unanchored
+# "payabase" pattern also ignored cmd/payabase, which is the program entry.
+/payabase
 *.exe
 *.test
 *.out

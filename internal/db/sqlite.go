@@ -8,6 +8,9 @@ import (
 	"strings"
 
 	_ "modernc.org/sqlite"
+
+	"payabase/eval/bench"
+	"payabase/eval/trace"
 )
 
 //go:embed schema.sql
@@ -45,6 +48,14 @@ func Open(path string) (*Store, error) {
 	if err := runMigrations(sqlDB); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("run migrations: %w", err)
+	}
+	if err := trace.EnsureSchema(sqlDB); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("apply trace schema: %w", err)
+	}
+	if err := bench.EnsureSchema(sqlDB); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("apply eval bench schema: %w", err)
 	}
 
 	return &Store{db: sqlDB}, nil
@@ -107,4 +118,10 @@ func (s *Store) Close() error {
 // Ping verifies database connectivity.
 func (s *Store) Ping(ctx context.Context) error {
 	return s.db.PingContext(ctx)
+}
+
+// RawDB exposes the underlying connection for feature modules that own their
+// own tables (for example eval/trace). Callers must not close it.
+func (s *Store) RawDB() *sql.DB {
+	return s.db
 }
