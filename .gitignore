@@ -5,6 +5,7 @@
 
 # ===== 运行数据与持久化文件 =====
 data/
+acceptance-samples/
 *.db
 *.db-shm
 *.db-wal
