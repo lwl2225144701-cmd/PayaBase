@@ -86,7 +86,8 @@ func (c *HTTPClient) ChatStream(
 	messages []Message,
 	tools []ToolDef,
 	onDelta DeltaFunc,
-) (*ChatResult, error) {
+) (result *ChatResult, err error) {
+	started := time.Now()
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = 90 * time.Second
@@ -106,9 +107,14 @@ func (c *HTTPClient) ChatStream(
 	cfg.BaseURL = baseURL
 
 	if provider == ProviderOllama {
-		return c.chatStreamOllama(reqCtx, cfg, messages, tools, onDelta)
+		result, err = c.chatStreamOllama(reqCtx, cfg, messages, tools, onDelta)
+	} else {
+		result, err = c.chatStreamOpenAI(reqCtx, cfg, messages, tools, onDelta)
 	}
-	return c.chatStreamOpenAI(reqCtx, cfg, messages, tools, onDelta)
+	if result != nil {
+		result.DurationMS = time.Since(started).Milliseconds()
+	}
+	return result, err
 }
 
 // TestConnection performs a fast minimal probe against the model endpoint.
@@ -227,10 +233,11 @@ func (c *HTTPClient) chatStreamOpenAI(
 	}
 
 	payload := map[string]any{
-		"model":       cfg.ModelName,
-		"messages":    wireMsgs,
-		"stream":      true,
-		"temperature": 0.2,
+		"model":          cfg.ModelName,
+		"messages":       wireMsgs,
+		"stream":         true,
+		"temperature":    0.2,
+		"stream_options": map[string]any{"include_usage": true},
 	}
 	if len(tools) > 0 {
 		wireTools := make([]map[string]any, 0, len(tools))
@@ -247,6 +254,40 @@ func (c *HTTPClient) chatStreamOpenAI(
 		payload["tools"] = wireTools
 	}
 
+	res, err := c.doOpenAIStream(ctx, cfg, payload, onDelta)
+	if err != nil && isStreamOptionsRejected(err) {
+		// Some OpenAI-compatible gateways reject stream_options. Retry once
+		// without it so answers keep working, with usage marked as unreported.
+		delete(payload, "stream_options")
+		return c.doOpenAIStream(ctx, cfg, payload, onDelta)
+	}
+	return res, err
+}
+
+type httpStatusError struct {
+	status int
+	body   string
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("模型接口返回 HTTP %d: %s", e.status, e.body)
+}
+
+func isStreamOptionsRejected(err error) bool {
+	var statusErr *httpStatusError
+	if !errors.As(err, &statusErr) || statusErr.status != http.StatusBadRequest {
+		return false
+	}
+	body := strings.ToLower(statusErr.body)
+	return strings.Contains(body, "stream_options") || strings.Contains(body, "include_usage")
+}
+
+func (c *HTTPClient) doOpenAIStream(
+	ctx context.Context,
+	cfg ModelConfig,
+	payload map[string]any,
+	onDelta DeltaFunc,
+) (*ChatResult, error) {
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -258,18 +299,17 @@ func (c *HTTPClient) chatStreamOpenAI(
 	applyOpenAIHeaders(req, cfg)
 	req.Header.Set("Accept", "text/event-stream")
 
+	started := time.Now()
 	resp, err := c.clientFor(cfg.BaseURL).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("请求模型失败: %w", err)
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("模型接口返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+		return nil, &httpStatusError{status: resp.StatusCode, body: strings.TrimSpace(string(errBody))}
 	}
-
-	return parseOpenAISSE(resp.Body, onDelta)
+	return parseOpenAISSE(resp.Body, onDelta, started)
 }
 
 type openAIStreamChunk struct {
@@ -286,12 +326,24 @@ type openAIStreamChunk struct {
 			} `json:"tool_calls"`
 		} `json:"delta"`
 	} `json:"choices"`
+	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+	} `json:"usage"`
 }
 
-func parseOpenAISSE(body io.Reader, onDelta DeltaFunc) (*ChatResult, error) {
+func parseOpenAISSE(body io.Reader, onDelta DeltaFunc, started time.Time) (*ChatResult, error) {
 	reader := bufio.NewReaderSize(body, 64*1024)
 	var contentBuf strings.Builder
 	tcMap := make(map[int]*ToolCall)
+	var usage Usage
+	var firstTokenAt time.Time
+	markFirst := func() {
+		if firstTokenAt.IsZero() {
+			firstTokenAt = time.Now()
+		}
+	}
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -308,14 +360,31 @@ func parseOpenAISSE(body io.Reader, onDelta DeltaFunc) (*ChatResult, error) {
 			if data != "" {
 				var chunk openAIStreamChunk
 				if jsonErr := json.Unmarshal([]byte(data), &chunk); jsonErr == nil {
+					if chunk.Usage != nil {
+						u := chunk.Usage
+						total := u.TotalTokens
+						if total == 0 {
+							total = u.PromptTokens + u.CompletionTokens
+						}
+						usage = Usage{
+							PromptTokens:     u.PromptTokens,
+							CompletionTokens: u.CompletionTokens,
+							TotalTokens:      total,
+							Reported:         true,
+						}
+					}
 					for _, choice := range chunk.Choices {
 						if choice.Delta.Content != "" {
+							markFirst()
 							contentBuf.WriteString(choice.Delta.Content)
 							if onDelta != nil {
 								if cbErr := onDelta(choice.Delta.Content); cbErr != nil {
 									return nil, cbErr
 								}
 							}
+						}
+						if len(choice.Delta.ToolCalls) > 0 {
+							markFirst()
 						}
 						for _, tc := range choice.Delta.ToolCalls {
 							acc, ok := tcMap[tc.Index]
@@ -344,10 +413,15 @@ func parseOpenAISSE(body io.Reader, onDelta DeltaFunc) (*ChatResult, error) {
 	}
 
 	toolCalls := finalizeToolCalls(tcMap)
-	return &ChatResult{
+	res := &ChatResult{
 		Content:   contentBuf.String(),
 		ToolCalls: toolCalls,
-	}, nil
+		Usage:     usage,
+	}
+	if !firstTokenAt.IsZero() {
+		res.TTFTMS = firstTokenAt.Sub(started).Milliseconds()
+	}
+	return res, nil
 }
 
 func finalizeToolCalls(tcMap map[int]*ToolCall) []ToolCall {
@@ -448,6 +522,7 @@ func (c *HTTPClient) chatStreamOllama(
 	}
 	req.Header.Set("Content-Type", "application/json")
 
+	started := time.Now()
 	resp, err := c.clientFor(cfg.BaseURL).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("请求 Ollama 失败: %w", err)
@@ -459,7 +534,7 @@ func (c *HTTPClient) chatStreamOllama(
 		return nil, fmt.Errorf("Ollama 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
 	}
 
-	return parseOllamaNDJSON(resp.Body, onDelta)
+	return parseOllamaNDJSON(resp.Body, onDelta, started)
 }
 
 type ollamaStreamChunk struct {
@@ -472,14 +547,23 @@ type ollamaStreamChunk struct {
 			} `json:"function"`
 		} `json:"tool_calls"`
 	} `json:"message"`
-	Done  bool   `json:"done"`
-	Error string `json:"error"`
+	Done            bool   `json:"done"`
+	Error           string `json:"error"`
+	PromptEvalCount int    `json:"prompt_eval_count"`
+	EvalCount       int    `json:"eval_count"`
 }
 
-func parseOllamaNDJSON(body io.Reader, onDelta DeltaFunc) (*ChatResult, error) {
+func parseOllamaNDJSON(body io.Reader, onDelta DeltaFunc, started time.Time) (*ChatResult, error) {
 	reader := bufio.NewReaderSize(body, 64*1024)
 	var contentBuf strings.Builder
 	var toolCalls []ToolCall
+	var usage Usage
+	var firstTokenAt time.Time
+	markFirst := func() {
+		if firstTokenAt.IsZero() {
+			firstTokenAt = time.Now()
+		}
+	}
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -495,6 +579,7 @@ func parseOllamaNDJSON(body io.Reader, onDelta DeltaFunc) (*ChatResult, error) {
 					return nil, fmt.Errorf("Ollama 错误: %s", chunk.Error)
 				}
 				if chunk.Message.Content != "" {
+					markFirst()
 					contentBuf.WriteString(chunk.Message.Content)
 					if onDelta != nil {
 						if cbErr := onDelta(chunk.Message.Content); cbErr != nil {
@@ -503,6 +588,7 @@ func parseOllamaNDJSON(body io.Reader, onDelta DeltaFunc) (*ChatResult, error) {
 					}
 				}
 				for _, tc := range chunk.Message.ToolCalls {
+					markFirst()
 					argJSON, _ := json.Marshal(tc.Function.Arguments)
 					if len(argJSON) == 0 || string(argJSON) == "null" {
 						argJSON = []byte("{}")
@@ -512,6 +598,14 @@ func parseOllamaNDJSON(body io.Reader, onDelta DeltaFunc) (*ChatResult, error) {
 						Name:      tc.Function.Name,
 						Arguments: string(argJSON),
 					})
+				}
+				if chunk.PromptEvalCount > 0 || chunk.EvalCount > 0 {
+					usage = Usage{
+						PromptTokens:     chunk.PromptEvalCount,
+						CompletionTokens: chunk.EvalCount,
+						TotalTokens:      chunk.PromptEvalCount + chunk.EvalCount,
+						Reported:         true,
+					}
 				}
 				if chunk.Done {
 					break
@@ -524,8 +618,13 @@ func parseOllamaNDJSON(body io.Reader, onDelta DeltaFunc) (*ChatResult, error) {
 		}
 	}
 
-	return &ChatResult{
+	res := &ChatResult{
 		Content:   contentBuf.String(),
 		ToolCalls: toolCalls,
-	}, nil
+		Usage:     usage,
+	}
+	if !firstTokenAt.IsZero() {
+		res.TTFTMS = firstTokenAt.Sub(started).Milliseconds()
+	}
+	return res, nil
 }

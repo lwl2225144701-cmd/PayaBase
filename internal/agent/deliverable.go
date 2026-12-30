@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"payabase/eval/trace"
 	"payabase/internal/db"
 	"payabase/internal/llm"
 )
@@ -108,15 +110,74 @@ func (r *Runner) GenerateDeliverable(
 	ctx context.Context,
 	req DeliverableRequest,
 	emit EmitFunc,
-) (*db.Deliverable, error) {
-	if !db.IsValidDeliverableKind(string(req.Kind)) {
-		return nil, fmt.Errorf("不支持的成品类型: %s", req.Kind)
-	}
+) (out *db.Deliverable, retErr error) {
 	if emit == nil {
 		emit = func(Event) error { return nil }
 	}
 
 	totalStart := time.Now()
+	modelLabel := strings.TrimSpace(req.ModelLabel)
+	if modelLabel == "" {
+		modelLabel = req.ModelCfg.ModelName
+	}
+	tr := &trace.Trace{
+		ID:         trace.NewID(),
+		Kind:       trace.KindDeliverable,
+		KBID:       req.KBID,
+		Label:      string(req.Kind),
+		ModelLabel: modelLabel,
+		Status:     trace.StatusOK,
+		Spans:      trace.NewSpans(),
+		CreatedAt:  time.Now().UTC(),
+	}
+	var (
+		scopeMS, ftsMS, readMS, llmMS, ttftMS, citeMS int64
+		citationCount, hallucinatedCount              int
+		llmCalls, inputTokens, outputTokens           int
+		totalTokens                                   int
+		usageReported, fastFull                       bool
+		usedCitations                                 []db.Citation
+	)
+	registry := NewCitationRegistry()
+	defer func() {
+		tr.TotalMS = time.Since(totalStart).Milliseconds()
+		tr.TTFTMS = ttftMS
+		tr.LLMCalls = llmCalls
+		tr.InputTokens = inputTokens
+		tr.OutputTokens = outputTokens
+		tr.TotalTokens = totalTokens
+		tr.UsageReported = usageReported
+		tr.CitationCount = citationCount
+		tr.HallucinatedCitationCount = hallucinatedCount
+		tr.FastPath = fastFull
+		tr.Evidence = toTraceCitations(registry.All())
+		tr.Citations = toTraceCitations(usedCitations)
+		trace.SetSpan(tr.Spans, trace.SpanScope, scopeMS, trace.SpanStatusOK, "")
+		if fastFull {
+			trace.SetSpan(tr.Spans, trace.SpanFTS, 0, trace.SpanStatusSkipped, "Fast Path 未使用全文检索")
+		} else {
+			trace.SetSpan(tr.Spans, trace.SpanFTS, ftsMS, trace.SpanStatusOK, "")
+		}
+		trace.SetSpan(tr.Spans, trace.SpanRead, readMS, trace.SpanStatusOK, "")
+		trace.SetSpan(tr.Spans, trace.SpanLLM, llmMS, trace.SpanStatusOK, fmt.Sprintf("%d 次模型调用，首字 %dms", llmCalls, ttftMS))
+		trace.SetSpan(tr.Spans, trace.SpanCiteCheck, citeMS, trace.SpanStatusOK, "")
+		if retErr != nil {
+			if errors.Is(retErr, context.Canceled) {
+				tr.Status = trace.StatusCanceled
+			} else {
+				tr.Status = trace.StatusError
+			}
+			tr.ErrorMessage = retErr.Error()
+		}
+		saveCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if err := r.traces.Insert(saveCtx, tr); err != nil {
+			log.Printf("trace: save deliverable trace failed: %v", err)
+		}
+		cancel()
+	}()
+	if !db.IsValidDeliverableKind(string(req.Kind)) {
+		return nil, fmt.Errorf("不支持的成品类型: %s", req.Kind)
+	}
 	kb, err := r.store.GetKB(ctx, req.KBID)
 	if err != nil {
 		return nil, err
@@ -138,23 +199,27 @@ func (r *Runner) GenerateDeliverable(
 
 	// Deterministic fingerprint over the active source scope so any add/delete/re-scope marks stale.
 	sourceSig := db.ComputeSourceSignature(scopeDocs)
+	scopeMS = time.Since(totalStart).Milliseconds()
 
-	registry := NewCitationRegistry()
 	ftsStart := time.Now()
-	evidence, usedDocIDs, usedDocTitles, fastFull, err := r.gatherDeliverableEvidence(
+	evidence, usedDocIDs, usedDocTitles, fastFull, gatherFTSMS, gatherReadMS, err := r.gatherDeliverableEvidence(
 		ctx, kb.ID, req.Kind, req.Instruction, scopeDocs, explicitScope, registry,
 	)
 	if err != nil {
 		return nil, err
 	}
-	ftsMS := time.Since(ftsStart).Milliseconds()
+	evidenceMS := time.Since(ftsStart).Milliseconds()
+	// ftsMS/readMS feed the trace spans; ScopeMeta keeps the combined gather
+	// time for backwards compatibility with the existing UI.
+	ftsMS = gatherFTSMS
+	readMS = gatherReadMS
 
 	scopeMeta := &db.ScopeMeta{
 		ScopedDocs:      len(usedDocIDs),
 		TotalDocs:       len(allDocs),
 		ScopedDocIDs:    usedDocIDs,
 		ScopedDocTitles: usedDocTitles,
-		FTSMS:           ftsMS,
+		FTSMS:           evidenceMS,
 		FastPath:        fastFull,
 	}
 	_ = emit(Event{Type: "scope", Data: scopeMeta})
@@ -179,6 +244,8 @@ func (r *Runner) GenerateDeliverable(
 
 	var rawBuf strings.Builder
 	lastEmit := time.Now()
+	llmStart := time.Now()
+	llmCalls = 1
 	res, err := r.llmClient.ChatStream(ctx, req.ModelCfg, messages, nil, func(delta string) error {
 		if delta == "" {
 			return nil
@@ -195,8 +262,21 @@ func (r *Runner) GenerateDeliverable(
 		}
 		return nil
 	})
+	llmMS = time.Since(llmStart).Milliseconds()
 	if err != nil {
 		return nil, err
+	}
+	if res != nil {
+		ttftMS = res.TTFTMS
+		usageReported = res.Usage.Reported
+		if res.Usage.Reported {
+			inputTokens = res.Usage.PromptTokens
+			outputTokens = res.Usage.CompletionTokens
+			totalTokens = res.Usage.TotalTokens
+			if totalTokens == 0 {
+				totalTokens = inputTokens + outputTokens
+			}
+		}
 	}
 
 	rawText := strings.TrimSpace(rawBuf.String())
@@ -216,7 +296,12 @@ func (r *Runner) GenerateDeliverable(
 	if len(contentJSON) > 0 {
 		citationScanText = string(contentJSON) + "\n" + markdownText
 	}
+	citeStart := time.Now()
 	citations := registry.ExtractUsed(citationScanText)
+	usedCitations = citations
+	hallucinatedCount = registry.CountUnregistered(citationScanText)
+	citationCount = len(citations)
+	citeMS = time.Since(citeStart).Milliseconds()
 
 	// Append clean reference footer to exportable Markdown (used by Export .md, not UI tables).
 	exportMD := appendProvenanceFooter(markdownText, citations)
@@ -244,7 +329,7 @@ func (r *Runner) GenerateDeliverable(
 		TotalDocCount:   len(allDocs),
 		SourceSignature: sourceSig,
 		IsStale:         false,
-		FTSMS:           ftsMS,
+		FTSMS:           evidenceMS,
 		LatencyMS:       time.Since(totalStart).Milliseconds(),
 		ModelLabel:      req.ModelLabel,
 		Instruction:     instruction,
@@ -267,7 +352,8 @@ func (r *Runner) gatherDeliverableEvidence(
 	scopeDocs []db.Document,
 	explicitScope bool,
 	registry *CitationRegistry,
-) (evidence string, usedDocIDs []string, usedDocTitles []string, fastFull bool, err error) {
+) (evidence string, usedDocIDs []string, usedDocTitles []string, fastFull bool, ftsMS int64, readMS int64, err error) {
+	gatherStart := time.Now()
 	totalChars := 0
 	docIDList := make([]string, 0, len(scopeDocs))
 	docByID := make(map[string]db.Document, len(scopeDocs))
@@ -286,7 +372,7 @@ func (r *Runner) gatherDeliverableEvidence(
 		}
 		sections, loadErr := r.store.GetKBSectionsForFastPathScoped(ctx, kbID, filterIDs)
 		if loadErr != nil {
-			return "", nil, nil, false, fmt.Errorf("load scoped sections: %w", loadErr)
+			return "", nil, nil, false, 0, 0, fmt.Errorf("load scoped sections: %w", loadErr)
 		}
 		chosen = sections
 		fastFull = true
@@ -308,7 +394,9 @@ func (r *Runner) gatherDeliverableEvidence(
 		docHits := make(map[string][]db.FastPathSection)
 
 		for _, q := range probes {
+			searchStart := time.Now()
 			hits, searchErr := r.store.SearchSectionsScoped(ctx, kbID, filterIDs, q, 12)
+			ftsMS += time.Since(searchStart).Milliseconds()
 			if searchErr != nil {
 				continue
 			}
@@ -407,7 +495,7 @@ func (r *Runner) gatherDeliverableEvidence(
 	}
 
 	if len(chosen) == 0 {
-		return "", nil, nil, false, errors.New("未能在选定文档中提取到可用章节内容")
+		return "", nil, nil, false, 0, 0, errors.New("未能在选定文档中提取到可用章节内容")
 	}
 
 	// Keep sections ordered by doc then section_no for clean LLM comprehension.
@@ -439,7 +527,12 @@ func (r *Runner) gatherDeliverableEvidence(
 		blocks = append(blocks, fmt.Sprintf("%s %s\n%s", header, meta, strings.TrimSpace(sec.Content)))
 	}
 
-	return strings.Join(blocks, "\n\n---\n\n"), usedDocIDs, usedDocTitles, fastFull, nil
+	totalMS := time.Since(gatherStart).Milliseconds()
+	if ftsMS > totalMS {
+		ftsMS = totalMS
+	}
+	readMS = totalMS - ftsMS
+	return strings.Join(blocks, "\n\n---\n\n"), usedDocIDs, usedDocTitles, fastFull, ftsMS, readMS, nil
 }
 
 func buildDeliverableProbes(kind db.DeliverableKind, instruction string) []string {

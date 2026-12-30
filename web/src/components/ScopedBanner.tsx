@@ -9,7 +9,10 @@ import {
   Wrench,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
-import type { DocumentItem, ToolTraceItem } from "@/types";
+import { Link } from "react-router-dom";
+import type { DocumentItem, ToolTraceItem, TraceRecord } from "@/types";
+import { TraceTimeList } from "../../../eval/web/TraceTimeList";
+import { formatCount, formatLatency } from "../../../eval/web/format";
 
 interface ScopedBannerProps {
   scopedCount: number;
@@ -21,6 +24,7 @@ interface ScopedBannerProps {
   scopedDocTitles?: string[];
   docs?: DocumentItem[];
   toolTrace?: ToolTraceItem[];
+  trace?: TraceRecord;
   extraNotes?: string[];
   running?: boolean;
   onOpenSources?: () => void;
@@ -37,6 +41,7 @@ export function ScopedBanner({
   scopedDocTitles,
   docs,
   toolTrace,
+  trace,
   extraNotes,
   running,
   onOpenSources,
@@ -59,11 +64,16 @@ export function ScopedBanner({
   }
 
   const timingText = ftsMS > 0 ? `${ftsMS}ms` : "<1ms";
-  const label = fastPath
+  const baseLabel = fastPath
     ? t.scopedFastPath(scopedCount, totalCount, timingText)
     : sectionCount && sectionCount > 0
       ? t.scopedFTS5WithSections(scopedCount, sectionCount, timingText)
       : t.scopedFTS5(scopedCount, totalCount, timingText);
+  const label = trace
+    ? `${baseLabel} · ${formatLatency(trace.total_ms)}${
+        trace.usage_reported ? ` · ${formatCount(trace.total_tokens)} tok` : ""
+      }`
+    : baseLabel;
 
   return (
     <div className="block max-w-full">
@@ -89,6 +99,33 @@ export function ScopedBanner({
 
       {open && (
         <div className="animate-pop-in mt-2.5 rounded-xl border border-line bg-[#F8FAFD] p-3 text-xs dark:border-white/[0.08] dark:bg-[#1C1C20]">
+          {trace && (
+            <div className="mb-3 border-b border-line pb-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-ink-secondary">调用记录</span>
+                <span className="font-mono text-[10.5px] text-ink-muted">
+                  {trace.usage_reported
+                    ? `输入 ${formatCount(trace.input_tokens)} / 输出 ${formatCount(trace.output_tokens)}`
+                    : "Token 未上报"}
+                </span>
+              </div>
+              {trace.status !== "ok" && (
+                <div className="mb-2 rounded-lg border border-conflict-border bg-conflict-soft px-2.5 py-1.5 text-[11px] text-conflict">
+                  {trace.status === "canceled" ? "这次调用已取消" : "这次调用失败"}
+                  {trace.error_message ? `：${trace.error_message}` : ""}
+                </div>
+              )}
+              <TraceTimeList trace={trace} />
+              <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2 text-[11px]">
+                <Link
+                  to={`/eval?trace=${encodeURIComponent(trace.id)}`}
+                  className="font-semibold text-accent hover:underline"
+                >
+                  查看全部调用记录 →
+                </Link>
+              </div>
+            </div>
+          )}
           {docEntries.length > 0 && (
             <div>
               <div className="mb-1.5 flex items-center justify-between">

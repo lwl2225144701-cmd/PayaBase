@@ -45,10 +45,22 @@ type ToolDef struct {
 	Parameters  map[string]any `json:"parameters"`
 }
 
-// ChatResult is the completed output of one streaming LLM turn.
+// Usage is provider-reported token usage for one streaming model turn.
+type Usage struct {
+	PromptTokens     int
+	CompletionTokens int
+	TotalTokens      int
+	Reported         bool
+}
+
+// ChatResult is the completed output of one streaming LLM turn, plus metrics
+// that callers may persist as part of a trace.
 type ChatResult struct {
-	Content   string
-	ToolCalls []ToolCall
+	Content    string
+	ToolCalls  []ToolCall
+	Usage      Usage
+	TTFTMS     int64
+	DurationMS int64
 }
 
 // DeltaFunc receives streamed text tokens as they arrive from the provider.

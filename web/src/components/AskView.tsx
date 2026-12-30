@@ -490,6 +490,7 @@ export function AskView({
                 scopedDocTitles={scope.scoped_doc_titles}
                 docs={docs}
                 toolTrace={msg.tool_trace}
+                trace={msg.trace}
                 extraNotes={foldedNotes}
                 running={isLastStreaming && !cleanBody}
                 onOpenSources={onOpenSources}

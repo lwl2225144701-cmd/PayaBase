@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"payabase/eval/bench"
+	"payabase/eval/trace"
 	"payabase/internal/agent"
 	"payabase/internal/config"
 	"payabase/internal/db"
@@ -21,6 +23,8 @@ type Server struct {
 	llmClient llm.Client
 	ollama    *llm.OllamaDiscoverer
 	agent     *agent.Runner
+	traces    *trace.Store
+	bench     *bench.Service
 	mux       *http.ServeMux
 }
 
@@ -50,12 +54,14 @@ func New(cfg *config.Config, store *db.Store, logger *slog.Logger, opts ...Optio
 		logger:    logger,
 		llmClient: llm.NewHTTPClient(),
 		ollama:    llm.NewOllamaDiscoverer(cfg.OllamaBaseURL),
+		traces:    trace.NewStore(store.RawDB()),
 		mux:       http.NewServeMux(),
 	}
 	for _, opt := range opts {
 		opt(s)
 	}
 	s.agent = agent.NewRunner(store, s.llmClient)
+	s.bench = bench.NewService(bench.NewStore(store.RawDB()), s.runEvalCase, s.runEvalRetrieval)
 	s.registerRoutes()
 	return s
 }
@@ -108,6 +114,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PATCH /api/conversations/{conv_id}", s.handleUpdateConversation)
 	s.mux.HandleFunc("DELETE /api/conversations/{conv_id}", s.handleDeleteConversation)
 	s.mux.HandleFunc("POST /api/conversations/{conv_id}/chat", s.handleChatStream)
+	trace.RegisterRoutes(s.mux, s.traces)
+	s.bench.RegisterRoutes(s.mux)
 
 	// Embedded Web SPA (serves static UI + client-side route fallback)
 	s.mux.Handle("/", webui.Handler())

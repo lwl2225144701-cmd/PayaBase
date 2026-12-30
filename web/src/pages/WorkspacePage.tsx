@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
+  Activity,
   ArrowRight,
   Check,
   ChevronDown,
@@ -65,6 +66,19 @@ function downloadMarkdownFile(filename: string, content: string) {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+async function withConversationTraces(convId: string, messages: ChatMessage[]): Promise<ChatMessage[]> {
+  try {
+    const res = await api.listTraces({ conversation_id: convId, limit: 200 });
+    const byMessage = new Map(
+      res.traces.filter((t) => t.message_id).map((t) => [t.message_id as string, t])
+    );
+    return messages.map((m) => (byMessage.has(m.id) ? { ...m, trace: byMessage.get(m.id) } : m));
+  } catch {
+    // Trace data is supplementary; a trace query failure must not hide messages.
+    return messages;
+  }
 }
 
 export function WorkspacePage() {
@@ -519,7 +533,7 @@ export function WorkspacePage() {
     setViewportScrolled(false);
     try {
       const res = await api.getConversation(convId);
-      setMessages(res.messages);
+      setMessages(await withConversationTraces(convId, res.messages));
     } catch (err) {
       toast(err instanceof Error ? err.message : t.errConvLoadFailed, "error");
     }
@@ -662,6 +676,7 @@ export function WorkspacePage() {
                       latency_ms: meta.latency_ms,
                       fast_path: meta.fast_path,
                       scope_meta: meta.scope_meta ?? m.scope_meta,
+                      trace: meta.trace ?? m.trace,
                     }
                   : m
               )
@@ -1031,6 +1046,16 @@ export function WorkspacePage() {
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => navigate("/eval")}
+            className="rounded-lg p-1.5 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
+            title="调用记录"
+            aria-label="调用记录"
+          >
+            <Activity className="h-4 w-4" />
+          </button>
 
           <button
             type="button"
