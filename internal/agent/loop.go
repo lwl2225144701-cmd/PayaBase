@@ -212,10 +212,22 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, emit EmitFunc) (*RunRe
 			ToolCalls: res.ToolCalls,
 		})
 
-		// If the model emitted any thinking/preamble before tool_calls, separate cleanly
-		// before the final answer starts.
-		if finalAnswer.Len() > 0 && !strings.HasSuffix(finalAnswer.String(), "\n") {
-			_ = emitDelta("\n\n")
+		// Fold any intermediate transition monologue emitted before tool_calls into ToolTrace
+		// and reset the final answer buffer so the answer body always starts cleanly at the conclusion.
+		if preamble := strings.TrimSpace(res.Content); preamble != "" {
+			noteItem := db.ToolTraceItem{
+				Tool:    "note",
+				Summary: preamble,
+			}
+			toolTrace = append(toolTrace, noteItem)
+			_ = emit(Event{Type: "tool_end", Data: noteItem})
+		}
+		if finalAnswer.Len() > 0 {
+			finalAnswer.Reset()
+			_ = emit(Event{
+				Type: "answer_reset",
+				Data: map[string]string{"note": strings.TrimSpace(res.Content)},
+			})
 		}
 
 		for _, tc := range res.ToolCalls {

@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { leafHeading, stripMarkdownSyntax } from "@/lib/snippet";
 import type { DocumentItem, SearchHit } from "@/types";
 import { useToast } from "./Toast";
@@ -62,6 +63,7 @@ export function SourcesDrawer({
   onPreviewSection,
 }: SourcesDrawerProps) {
   const { toast } = useToast();
+  const { t } = useI18n();
   const [filterMode, setFilterMode] = useState<"files" | "fts">("files");
   const [query, setQuery] = useState("");
   const [onlySelected, setOnlySelected] = useState(false);
@@ -100,7 +102,7 @@ export function SourcesDrawer({
       const next = scopedDocIds.filter((x) => x !== id);
       // If user unchecks the last doc, don't silently revert to all; keep empty only if explicit or guard
       if (next.length === 0) {
-        toast("请至少保留一篇参与范围的文档，或点击「全选」", "info");
+        toast(t.scopeMinOneDoc, "info");
         return;
       }
       onChangeScope(next);
@@ -133,7 +135,7 @@ export function SourcesDrawer({
       setFtsHits(res.hits);
       setFtsLatency(res.latency_ms);
     } catch (err) {
-      toast(err instanceof Error ? err.message : "全文检索失败", "error");
+      toast(err instanceof Error ? err.message : t.ftsSearchFailed, "error");
     } finally {
       setFtsSearching(false);
     }
@@ -164,20 +166,20 @@ export function SourcesDrawer({
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="text-[15px] font-bold text-ink">Sources 资料库</h2>
+              <h2 className="text-[15px] font-bold text-ink">{t.sourcesDrawerTitle}</h2>
               <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">
-                {inScopeCount} / {docs.length} in scope
+                {t.inScopeBadge(inScopeCount, docs.length)}
               </span>
             </div>
             <p className="mt-0.5 truncate text-xs text-ink-muted">
-              {kbName} · 勾选范围将同步作用于交付物与 Ask 问答
+              {t.sourcesDrawerSub(kbName)}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-ink-muted transition hover:bg-subtle hover:text-ink"
-            aria-label="关闭资料抽屉"
+            aria-label={t.closeSourcesDrawer}
           >
             <X className="h-4 w-4" />
           </button>
@@ -216,12 +218,12 @@ export function SourcesDrawer({
             {uploading ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                <span>正在同步解析并建 FTS5 索引...</span>
+                <span>{t.uploadIndexing}</span>
               </>
             ) : (
               <>
                 <Upload className="h-4 w-4 text-accent" />
-                <span>拖拽或点击上传 MD / TXT / DOCX / PDF</span>
+                <span>{t.uploadDropHint}</span>
               </>
             )}
           </div>
@@ -230,18 +232,18 @@ export function SourcesDrawer({
         {/* Search & Mode Tabs */}
         <div className="border-b border-line px-5 py-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-lg bg-subtle p-0.5 text-[11.5px]">
+            <div className="inline-flex rounded-lg bg-subtle p-0.5 text-[11.5px] dark:bg-[#1A1A1E] dark:border dark:border-white/[0.08]">
               <button
                 type="button"
                 onClick={() => setFilterMode("files")}
                 className={[
                   "rounded-md px-2.5 py-1 font-medium transition",
                   filterMode === "files"
-                    ? "bg-surface text-ink shadow-2xs"
+                    ? "bg-surface text-ink shadow-2xs dark:bg-[#28282E]"
                     : "text-ink-muted hover:text-ink",
                 ].join(" ")}
               >
-                文档列表 ({docs.length})
+                {t.tabDocList(docs.length)}
               </button>
               <button
                 type="button"
@@ -249,12 +251,12 @@ export function SourcesDrawer({
                 className={[
                   "inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition",
                   filterMode === "fts"
-                    ? "bg-surface text-accent shadow-2xs"
+                    ? "bg-surface text-accent shadow-2xs dark:bg-[#28282E]"
                     : "text-ink-muted hover:text-ink",
                 ].join(" ")}
               >
                 <Sparkles className="h-3 w-3" />
-                <span>FTS5 全文快搜</span>
+                <span>{t.tabFTSSearch}</span>
               </button>
             </div>
 
@@ -270,7 +272,7 @@ export function SourcesDrawer({
                       : "text-ink-secondary hover:bg-subtle hover:text-ink",
                   ].join(" ")}
                 >
-                  全部纳入
+                  {t.includeAll}
                 </button>
                 <button
                   type="button"
@@ -282,7 +284,7 @@ export function SourcesDrawer({
                       : "text-ink-secondary hover:bg-subtle hover:text-ink",
                   ].join(" ")}
                 >
-                  仅看已选
+                  {t.onlySelected}
                 </button>
               </div>
             )}
@@ -297,10 +299,10 @@ export function SourcesDrawer({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={
                   filterMode === "files"
-                    ? "按文件名筛选文档..."
-                    : "输入关键词回车，毫秒级检索正文..."
+                    ? t.filterFilenamePlaceholder
+                    : t.ftsSearchPlaceholder
                 }
-                className="w-full rounded-xl border border-line bg-subtle/40 py-2 pl-9 pr-16 text-xs text-ink outline-none transition placeholder:text-ink-muted focus:border-accent focus:bg-surface"
+                className="w-full rounded-xl border border-line bg-subtle/40 py-2 pl-9 pr-16 text-xs text-ink outline-none transition placeholder:text-ink-muted focus:border-accent focus:bg-surface dark:bg-[#1C1C20] dark:focus:bg-[#1C1C20]"
               />
               {filterMode === "fts" && (
                 <button
@@ -308,7 +310,7 @@ export function SourcesDrawer({
                   disabled={ftsSearching || !query.trim()}
                   className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg disabled:opacity-40"
                 >
-                  {ftsSearching ? "..." : "搜索"}
+                  {ftsSearching ? "..." : t.searchBtn}
                 </button>
               )}
             </div>
@@ -320,7 +322,7 @@ export function SourcesDrawer({
           {filterMode === "files" ? (
             filteredDocs.length === 0 ? (
               <div className="py-16 text-center text-xs text-ink-muted">
-                {docs.length === 0 ? "暂无文档，点击上方区域上传资料" : "没有匹配当前筛选条件的文档"}
+                {docs.length === 0 ? t.noDocsYet : t.noFilteredDocs}
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -345,7 +347,7 @@ export function SourcesDrawer({
                             ? "border-accent bg-accent text-accent-fg"
                             : "border-line-strong bg-surface hover:border-accent",
                         ].join(" ")}
-                        aria-label={`选择 ${doc.title}`}
+                        aria-label={t.selectDocAria(doc.title)}
                       >
                         {checked && <Check className="h-3 w-3 stroke-[2.8]" />}
                       </button>
@@ -367,9 +369,9 @@ export function SourcesDrawer({
                           </span>
                         </div>
                         <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-muted">
-                          <span>{doc.section_count} 节</span>
+                          <span>{t.sectionsUnit(doc.section_count)}</span>
                           <span>·</span>
-                          <span>{doc.char_count.toLocaleString()} 字</span>
+                          <span>{t.charsUnit(doc.char_count.toLocaleString())}</span>
                           <span>·</span>
                           <span>{formatFileSize(doc.file_size)}</span>
                         </div>
@@ -380,7 +382,7 @@ export function SourcesDrawer({
                           type="button"
                           onClick={() => onPreviewSection(doc.id, doc.title)}
                           className="rounded-lg p-1.5 text-ink-muted hover:bg-surface hover:text-accent"
-                          title="全文预览"
+                          title={t.fullPreviewTip}
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
@@ -396,7 +398,7 @@ export function SourcesDrawer({
                             }
                           }}
                           className="rounded-lg p-1.5 text-ink-muted hover:bg-conflict-soft hover:text-conflict disabled:opacity-40"
-                          title="删除文档"
+                          title={t.deleteDocTip}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -410,13 +412,13 @@ export function SourcesDrawer({
             <div className="space-y-2.5">
               {ftsLatency !== null && (
                 <div className="flex items-center justify-between px-1 text-[11.5px] text-ink-muted">
-                  <span>命中 {ftsHits.length} 个自然章节</span>
+                  <span>{t.ftsHitsCount(ftsHits.length)}</span>
                   <span className="font-mono text-aligned">SQLite FTS5 · {ftsLatency}ms</span>
                 </div>
               )}
               {ftsHits.length === 0 ? (
                 <div className="py-12 text-center text-xs text-ink-muted">
-                  {ftsLatency === null ? "输入关键词体验毫秒级正文检索" : "未命中相关章节"}
+                  {ftsLatency === null ? t.ftsInitialHint : t.ftsNoHits}
                 </div>
               ) : (
                 ftsHits.map((hit) => (

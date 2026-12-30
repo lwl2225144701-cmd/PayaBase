@@ -14,23 +14,25 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, getAccessToken, setAccessToken } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import type { ConnectionTestResult, ModelFormPayload, ModelView } from "@/types";
 import { useToast } from "./Toast";
 
 interface ProviderPreset {
-  name: string;
+  nameZh: string;
+  nameEn: string;
   provider: "openai_compatible" | "ollama";
   base_url: string;
   model_name: string;
 }
 
 const PRESETS: ProviderPreset[] = [
-  { name: "DeepSeek-V3", provider: "openai_compatible", base_url: "https://api.deepseek.com/v1", model_name: "deepseek-chat" },
-  { name: "OpenAI", provider: "openai_compatible", base_url: "https://api.openai.com/v1", model_name: "gpt-4o-mini" },
-  { name: "智谱 GLM", provider: "openai_compatible", base_url: "https://open.bigmodel.cn/api/paas/v4", model_name: "glm-4-flash" },
-  { name: "通义千问", provider: "openai_compatible", base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model_name: "qwen-plus" },
-  { name: "SiliconFlow", provider: "openai_compatible", base_url: "https://api.siliconflow.cn/v1", model_name: "Qwen/Qwen2.5-7B-Instruct" },
-  { name: "本地 Ollama", provider: "ollama", base_url: "http://127.0.0.1:11434", model_name: "qwen2.5:7b" },
+  { nameZh: "DeepSeek-V3", nameEn: "DeepSeek-V3", provider: "openai_compatible", base_url: "https://api.deepseek.com/v1", model_name: "deepseek-chat" },
+  { nameZh: "OpenAI", nameEn: "OpenAI", provider: "openai_compatible", base_url: "https://api.openai.com/v1", model_name: "gpt-4o-mini" },
+  { nameZh: "智谱 GLM", nameEn: "Zhipu GLM", provider: "openai_compatible", base_url: "https://open.bigmodel.cn/api/paas/v4", model_name: "glm-4-flash" },
+  { nameZh: "通义千问", nameEn: "Qwen", provider: "openai_compatible", base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model_name: "qwen-plus" },
+  { nameZh: "SiliconFlow", nameEn: "SiliconFlow", provider: "openai_compatible", base_url: "https://api.siliconflow.cn/v1", model_name: "Qwen/Qwen2.5-7B-Instruct" },
+  { nameZh: "本地 Ollama", nameEn: "Local Ollama", provider: "ollama", base_url: "http://127.0.0.1:11434", model_name: "qwen2.5:7b" },
 ];
 
 interface SettingsModalProps {
@@ -41,6 +43,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalProps) {
   const { toast } = useToast();
+  const { locale, t } = useI18n();
   const [models, setModels] = useState<ModelView[]>([]);
   const [loading, setLoading] = useState(false);
   const [testingId, setTestingId] = useState("");
@@ -67,11 +70,11 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
       const list = await api.listModels();
       setModels(list);
     } catch (err) {
-      toast(err instanceof Error ? err.message : "加载模型列表失败", "error");
+      toast(err instanceof Error ? err.message : t.errLoadModels, "error");
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, t.errLoadModels]);
 
   useEffect(() => {
     if (!open) return;
@@ -90,7 +93,7 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
 
   const openCreate = (preset?: ProviderPreset) => {
     setEditing(null);
-    setLabel(preset ? preset.name : "");
+    setLabel(preset ? (locale === "zh" ? preset.nameZh : preset.nameEn) : "");
     setProvider(preset?.provider ?? "openai_compatible");
     setBaseURL(preset?.base_url ?? "https://api.deepseek.com/v1");
     setModelName(preset?.model_name ?? "deepseek-chat");
@@ -115,11 +118,11 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!label.trim() || !modelName.trim()) {
-      toast("请填写显示名称和模型名称", "error");
+      toast(t.errModelFieldsRequired, "error");
       return;
     }
     if (!editing && provider === "openai_compatible" && !apiKey.trim()) {
-      toast("OpenAI 兼容接口需要填写 API Key", "error");
+      toast(t.errApiKeyRequired, "error");
       return;
     }
 
@@ -138,16 +141,16 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
     try {
       if (editing) {
         await api.updateModel(editing.id, payload);
-        toast("模型配置已更新", "success");
+        toast(t.toastModelUpdated, "success");
       } else {
         await api.createModel(payload);
-        toast("模型配置已加密保存", "success");
+        toast(t.toastModelSaved, "success");
       }
       setFormOpen(false);
       await loadModels();
       await onModelsUpdated();
     } catch (err) {
-      toast(err instanceof Error ? err.message : "保存失败", "error");
+      toast(err instanceof Error ? err.message : t.errSaveFailed, "error");
     } finally {
       setSaving(false);
     }
@@ -168,7 +171,7 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
     } catch (err) {
       setInlineTestRes({
         ok: false,
-        message: err instanceof Error ? err.message : "测试失败",
+        message: err instanceof Error ? err.message : t.errTestFailed,
         latency_ms: 0,
       });
     } finally {
@@ -182,11 +185,11 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
       const res = await api.testSavedModel(m.id);
       setTestResults((prev) => ({ ...prev, [m.id]: res }));
       toast(
-        res.ok ? `${m.label} 联通成功（${res.latency_ms}ms）` : `${m.label} 联通失败：${res.message}`,
+        res.ok ? t.toastConnSuccess(m.label, res.latency_ms) : t.toastConnFail(m.label, res.message),
         res.ok ? "success" : "error"
       );
     } catch (err) {
-      toast(err instanceof Error ? err.message : "测试失败", "error");
+      toast(err instanceof Error ? err.message : t.errTestFailed, "error");
     } finally {
       setTestingId("");
     }
@@ -197,9 +200,9 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
       await api.setDefaultModel(m.id);
       await loadModels();
       await onModelsUpdated();
-      toast(`已将「${m.label}」设为默认模型`, "success");
+      toast(t.toastDefaultSet(m.label), "success");
     } catch (err) {
-      toast(err instanceof Error ? err.message : "设置默认失败", "error");
+      toast(err instanceof Error ? err.message : t.errSetDefaultFailed, "error");
     }
   };
 
@@ -208,9 +211,9 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
       await api.deleteModel(m.id);
       await loadModels();
       await onModelsUpdated();
-      toast(`已删除「${m.label}」`, "success");
+      toast(t.toastDeleted(m.label), "success");
     } catch (err) {
-      toast(err instanceof Error ? err.message : "删除失败", "error");
+      toast(err instanceof Error ? err.message : t.errDeleteFailed, "error");
     }
   };
 
@@ -223,15 +226,13 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
       onClick={onClose}
     >
       <div
-        className="animate-pop-in flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-float"
+        className="animate-pop-in flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-float dark:bg-[#1C1C20]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-line px-6 py-4">
           <div>
-            <h2 className="text-[16px] font-bold text-ink">模型与连接设置</h2>
-            <p className="mt-0.5 text-xs text-ink-muted">
-              API Key 使用 AES-256-GCM 加密保存在本地 SQLite，同时自动发现本机 Ollama
-            </p>
+            <h2 className="text-[16px] font-bold text-ink">{t.settingsTitle}</h2>
+            <p className="mt-0.5 text-xs text-ink-muted">{t.settingsDesc}</p>
           </div>
           <div className="flex items-center gap-2">
             {!formOpen && (
@@ -241,7 +242,7 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                 className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-accent-fg shadow-card transition hover:bg-accent-hover"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>添加模型</span>
+                <span>{t.addModel}</span>
               </button>
             )}
             <button
@@ -259,41 +260,41 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
             <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-ink">
-                  {editing ? "编辑模型配置" : "新增模型配置"}
+                  {editing ? t.editModelTitle : t.createModelTitle}
                 </h3>
                 <button
                   type="button"
                   onClick={() => setFormOpen(false)}
                   className="text-xs text-ink-muted hover:text-ink"
                 >
-                  返回列表
+                  {t.backToList}
                 </button>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-ink-secondary">
-                    显示名称 *
+                    {t.labelField}
                   </label>
                   <input
                     type="text"
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
-                    placeholder="如：DeepSeek-V3"
-                    className="w-full rounded-xl border border-line bg-subtle/40 px-3 py-2 text-xs text-ink outline-none focus:border-accent focus:bg-surface"
+                    placeholder={t.labelPlaceholder}
+                    className="w-full rounded-xl border border-line bg-subtle/40 px-3 py-2 text-xs text-ink outline-none focus:border-accent focus:bg-surface dark:bg-[#141416] dark:focus:bg-[#141416]"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-ink-secondary">
-                    协议类型
+                    {t.providerField}
                   </label>
                   <select
                     value={provider}
                     onChange={(e) => setProvider(e.target.value as "openai_compatible" | "ollama")}
-                    className="w-full rounded-xl border border-line bg-subtle/40 px-3 py-2 text-xs text-ink outline-none focus:border-accent focus:bg-surface"
+                    className="w-full rounded-xl border border-line bg-subtle/40 px-3 py-2 text-xs text-ink outline-none focus:border-accent focus:bg-surface dark:bg-[#141416] dark:focus:bg-[#141416]"
                   >
-                    <option value="openai_compatible">OpenAI 兼容接口</option>
-                    <option value="ollama">本地 Ollama</option>
+                    <option value="openai_compatible">{t.providerOpenAI}</option>
+                    <option value="ollama">{t.providerOllama}</option>
                   </select>
                 </div>
               </div>
@@ -307,7 +308,7 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                   value={baseURL}
                   onChange={(e) => setBaseURL(e.target.value)}
                   placeholder="https://api.deepseek.com/v1"
-                  className="w-full rounded-xl border border-line bg-subtle/40 px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent focus:bg-surface"
+                  className="w-full rounded-xl border border-line bg-subtle/40 px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent focus:bg-surface dark:bg-[#141416] dark:focus:bg-[#141416]"
                 />
               </div>
 
@@ -320,21 +321,21 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                   value={modelName}
                   onChange={(e) => setModelName(e.target.value)}
                   placeholder="deepseek-chat / gpt-4o-mini / qwen2.5:7b"
-                  className="w-full rounded-xl border border-line bg-subtle/40 px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent focus:bg-surface"
+                  className="w-full rounded-xl border border-line bg-subtle/40 px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent focus:bg-surface dark:bg-[#141416] dark:focus:bg-[#141416]"
                 />
               </div>
 
               {provider === "openai_compatible" && (
                 <div>
                   <label className="mb-1 block text-xs font-medium text-ink-secondary">
-                    API Key {editing ? "（留空保持原加密密钥不变）" : "*"}
+                    {t.apiKeyField} {editing ? t.apiKeyKeepHint : "*"}
                   </label>
                   <input
                     type="password"
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
-                    placeholder={editing ? "留空不修改" : "sk-..."}
-                    className="w-full rounded-xl border border-line bg-subtle/40 px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent focus:bg-surface"
+                    placeholder={editing ? t.apiKeyKeepPlaceholder : "sk-..."}
+                    className="w-full rounded-xl border border-line bg-subtle/40 px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent focus:bg-surface dark:bg-[#141416] dark:focus:bg-[#141416]"
                   />
                 </div>
               )}
@@ -346,7 +347,7 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                   onChange={(e) => setIsDefault(e.target.checked)}
                   className="rounded border-line-strong accent-[rgb(var(--accent))]"
                 />
-                <span>设为默认工作台模型</span>
+                <span>{t.setDefaultCheck}</span>
               </label>
 
               {inlineTestRes && (
@@ -359,8 +360,8 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                   ].join(" ")}
                 >
                   {inlineTestRes.ok
-                    ? `✓ 联通测试通过（${inlineTestRes.latency_ms}ms）`
-                    : `✕ 联通失败：${inlineTestRes.message}`}
+                    ? t.inlineConnPass(inlineTestRes.latency_ms)
+                    : t.inlineConnFail(inlineTestRes.message)}
                 </div>
               )}
 
@@ -376,7 +377,7 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                   ) : (
                     <PlugZap className="h-3.5 w-3.5 text-accent" />
                   )}
-                  <span>先测联通性</span>
+                  <span>{t.testConnFirst}</span>
                 </button>
                 <div className="flex gap-2">
                   <button
@@ -384,14 +385,14 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                     onClick={() => setFormOpen(false)}
                     className="rounded-xl border border-line px-4 py-2 text-xs font-medium text-ink-secondary hover:bg-subtle"
                   >
-                    取消
+                    {t.cancel}
                   </button>
                   <button
                     type="submit"
                     disabled={saving}
                     className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-fg shadow-card hover:bg-accent-hover disabled:opacity-50"
                   >
-                    {saving ? "保存中..." : "保存"}
+                    {saving ? t.saving : t.save}
                   </button>
                 </div>
               </div>
@@ -399,33 +400,36 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
           ) : (
             <>
               {/* Quick Presets */}
-              <div className="rounded-xl border border-line bg-subtle/40 p-3.5">
-                <div className="mb-2 text-xs font-semibold text-ink">快捷预设</div>
+              <div className="rounded-xl border border-line bg-subtle/40 p-3.5 dark:bg-[#141416]">
+                <div className="mb-2 text-xs font-semibold text-ink">{t.quickPresets}</div>
                 <div className="flex flex-wrap gap-1.5">
-                  {PRESETS.map((p) => (
-                    <button
-                      key={p.name}
-                      type="button"
-                      onClick={() => openCreate(p)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-secondary transition hover:border-accent-border hover:text-accent"
-                    >
-                      <Plus className="h-3 w-3 text-accent" />
-                      <span>{p.name}</span>
-                    </button>
-                  ))}
+                  {PRESETS.map((p) => {
+                    const presetName = locale === "zh" ? p.nameZh : p.nameEn;
+                    return (
+                      <button
+                        key={p.nameEn}
+                        type="button"
+                        onClick={() => openCreate(p)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-secondary transition hover:border-accent-border hover:text-accent dark:bg-[#252529] dark:text-[#D4D4D8] dark:hover:text-[#F4F4F5]"
+                      >
+                        <Plus className="h-3 w-3 text-accent" />
+                        <span>{presetName}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
               {/* Saved Models */}
               <div>
                 <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-ink-muted">
-                  已保存模型（{savedModels.length}）
+                  {t.savedModelsCount(savedModels.length)}
                 </h3>
                 {loading ? (
                   <div className="h-20 animate-pulse rounded-xl bg-subtle" />
                 ) : savedModels.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-line-strong py-6 text-center text-xs text-ink-muted">
-                    暂未保存云端或自定义模型，点击上方快捷预设即可添加。
+                    {t.noSavedModels}
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -442,13 +446,13 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                               {m.is_default && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-semibold text-accent">
                                   <Star className="h-2.5 w-2.5 fill-current" />
-                                  默认
+                                  {t.defaultBadge}
                                 </span>
                               )}
                               {m.has_api_key && (
                                 <span className="inline-flex items-center gap-0.5 text-[11px] text-aligned">
                                   <ShieldCheck className="h-3 w-3" />
-                                  已加密
+                                  {t.encryptedBadge}
                                 </span>
                               )}
                             </div>
@@ -467,7 +471,9 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                                   <XCircle className="h-3 w-3" />
                                 )}
                                 <span>
-                                  {testRes.ok ? `联通成功 (${testRes.latency_ms}ms)` : testRes.message}
+                                  {testRes.ok
+                                    ? t.connSuccessShort(testRes.latency_ms)
+                                    : testRes.message}
                                 </span>
                               </div>
                             )}
@@ -484,7 +490,7 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                               ) : (
                                 <PlugZap className="h-3 w-3 text-accent" />
                               )}
-                              <span>测试</span>
+                              <span>{t.testBtn}</span>
                             </button>
                             {!m.is_default && (
                               <button
@@ -492,14 +498,14 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                                 onClick={() => void handleSetDefault(m)}
                                 className="rounded-lg border border-line px-2 py-1 text-xs text-ink-secondary hover:border-accent-border hover:text-accent"
                               >
-                                设为默认
+                                {t.setDefaultBtn}
                               </button>
                             )}
                             <button
                               type="button"
                               onClick={() => openEdit(m)}
                               className="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink"
-                              title="编辑"
+                              title={t.edit}
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
@@ -507,7 +513,7 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                               type="button"
                               onClick={() => void handleDelete(m)}
                               className="rounded-lg p-1.5 text-ink-muted hover:bg-conflict-soft hover:text-conflict"
-                              title="删除"
+                              title={t.delete}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -523,11 +529,11 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
               <div>
                 <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-ink-muted">
                   <Cpu className="h-3.5 w-3.5" />
-                  <span>本机 Ollama 自动发现（{ollamaModels.length}）</span>
+                  <span>{t.ollamaDiscovered(ollamaModels.length)}</span>
                 </div>
                 {ollamaModels.length === 0 ? (
                   <div className="rounded-xl border border-line bg-subtle/35 px-3.5 py-3 text-xs text-ink-muted">
-                    未检测到运行中的本机 Ollama 模型（或已保存至上方）。
+                    {t.noOllamaFound}
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -549,14 +555,14 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                             onClick={() => void handleTestSaved(m)}
                             className="rounded-lg border border-line px-2 py-1 text-xs text-ink-secondary hover:text-ink"
                           >
-                            测试
+                            {t.testBtn}
                           </button>
                           <button
                             type="button"
                             onClick={() => void handleSetDefault(m)}
                             className="rounded-lg border border-line px-2 py-1 text-xs text-ink-secondary hover:border-accent-border hover:text-accent"
                           >
-                            设为默认
+                            {t.setDefaultBtn}
                           </button>
                         </div>
                       </div>
@@ -569,27 +575,27 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
               <div className="rounded-xl border border-line bg-subtle/35 p-3.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
                   <KeyRound className="h-3.5 w-3.5 text-accent" />
-                  <span>服务端访问口令（可选）</span>
+                  <span>{t.accessTokenTitle}</span>
                 </div>
                 <div className="mt-2 flex gap-2">
                   <input
                     type="password"
                     value={tokenInput}
                     onChange={(e) => setTokenInput(e.target.value)}
-                    placeholder="仅在启用 PAYABASE_ACCESS_TOKEN 时填写"
+                    placeholder={t.accessTokenPlaceholder}
                     className="flex-1 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
                   />
                   <button
                     type="button"
                     onClick={() => {
                       setAccessToken(tokenInput);
-                      toast("访问口令已更新", "success");
+                      toast(t.toastTokenUpdated, "success");
                       void loadModels();
                       void onModelsUpdated();
                     }}
                     className="rounded-xl border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink-secondary hover:text-ink"
                   >
-                    保存
+                    {t.save}
                   </button>
                 </div>
               </div>

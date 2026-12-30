@@ -3,14 +3,16 @@ import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { Check, Copy } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 
 interface MarkdownViewProps {
   content: string;
   className?: string;
   variant?: "chat" | "document" | "popover";
   headingPrefix?: string;
-  activeCitationMarker?: string;
-  onCitationClick?: (marker: string, anchorEl: HTMLElement) => void;
+  activeCitationId?: string;
+  citationScopeId?: string;
+  onCitationClick?: (marker: string, anchorEl: HTMLElement, instanceId: string) => void;
 }
 
 function getTextContent(node: unknown): string {
@@ -22,12 +24,52 @@ function getTextContent(node: unknown): string {
   return "";
 }
 
+/**
+ * Gently repairs common CJK + punctuation bold spacing glitches emitted by LLMs
+ * (e.g. "实施**默认拒绝出站（Default-Deny Egress） **网络策略") outside code blocks/inline code.
+ * Walks genuine left-to-right **...** pairs so adjacent spans like "**A** **B**" are never merged.
+ */
+function normalizeBoldMarkdown(md: string): string {
+  const openPunctRe = /^[(\["'（【「『“《]/;
+  const closePunctRe = /[)\]"'）】」』”》.。!！?？:：;；,%％]$/;
+  const wordOrCjkRe = /[\u4e00-\u9fffA-Za-z0-9]/;
+
+  const fenceParts = md.split(/(```[\s\S]*?```)/g);
+  return fenceParts
+    .map((part, fi) => {
+      if (fi % 2 === 1) return part;
+      const codeParts = part.split(/(`[^`\n]+`)/g);
+      return codeParts
+        .map((seg, ci) => {
+          if (ci % 2 === 1) return seg;
+          return seg.replace(
+            /\*\*([^\n*]+(?:\*(?!\*)[^\n*]*)*)\*\*/g,
+            (match, inner: string, offset: number, full: string) => {
+              const trimmed = inner.trim();
+              if (!trimmed) return match;
+              const prevCh = offset > 0 ? full[offset - 1] : "";
+              const nextCh = full[offset + match.length] ?? "";
+              const leadSpace = openPunctRe.test(trimmed) && wordOrCjkRe.test(prevCh) ? " " : "";
+              const trailSpace = closePunctRe.test(trimmed) && wordOrCjkRe.test(nextCh) ? " " : "";
+              return `${leadSpace}**${trimmed}**${trailSpace}`;
+            }
+          );
+        })
+        .join("");
+    })
+    .join("");
+}
+
 function linkifyCitations(md: string): string {
   const parts = md.split(/(```[\s\S]*?```)/g);
+  let seq = 0;
   return parts
     .map((part, i) => {
       if (i % 2 === 1) return part;
-      return part.replace(/\[S(\d{1,3})\](?!\()/g, "[S$1](#citation-S$1)");
+      return part.replace(/\[S(\d{1,3})\](?!\()/g, (_, num: string) => {
+        seq++;
+        return `[S${num}](#citation-S${num}-${seq})`;
+      });
     })
     .join("");
 }
@@ -49,6 +91,7 @@ export function slugifyHeading(text: string): string {
 }
 
 function CodeBlock({ className, children }: { className?: string; children: ReactNode }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const code = getTextContent(children).replace(/\n$/, "");
   const lang = /language-(\w+)/.exec(className ?? "")?.[1] ?? "";
@@ -66,18 +109,18 @@ function CodeBlock({ className, children }: { className?: string; children: Reac
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-ink-secondary transition hover:bg-surface hover:text-ink"
-          title="复制代码"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-ink-secondary transition hover:bg-surface hover:text-ink dark:hover:bg-white/[0.06]"
+          title={t.copyCode}
         >
           {copied ? (
             <>
               <Check className="h-3.5 w-3.5 text-aligned" />
-              <span>已复制</span>
+              <span>{t.copiedCode}</span>
             </>
           ) : (
             <>
               <Copy className="h-3.5 w-3.5" />
-              <span>复制</span>
+              <span>{t.copyCode}</span>
             </>
           )}
         </button>
@@ -94,15 +137,18 @@ export function MarkdownView({
   className,
   variant = "chat",
   headingPrefix,
-  activeCitationMarker,
+  activeCitationId,
+  citationScopeId = "md",
   onCitationClick,
 }: MarkdownViewProps) {
+  const { t } = useI18n();
   const isDoc = variant === "document";
   const isPop = variant === "popover";
-  const processed = useMemo(
-    () => (onCitationClick ? linkifyCitations(content) : content),
-    [content, onCitationClick]
-  );
+
+  const processed = useMemo(() => {
+    const normalized = normalizeBoldMarkdown(content);
+    return onCitationClick ? linkifyCitations(normalized) : normalized;
+  }, [content, onCitationClick]);
 
   const seenSlugs = new Map<string, number>();
   const makeHeadingId = (children: ReactNode): string | undefined => {
@@ -118,10 +164,10 @@ export function MarkdownView({
       className={[
         "min-w-0 break-words [overflow-wrap:anywhere]",
         isDoc
-          ? "text-[15.5px] leading-[1.85] text-ink"
+          ? "text-[15.5px] leading-[1.85] text-ink dark:text-[#D4D4D8]"
           : isPop
-            ? "text-[13px] leading-[1.68] text-ink-secondary"
-            : "text-[14px] leading-7 text-ink",
+            ? "text-[13.5px] leading-[1.75] text-ink dark:text-[#D4D4D8]"
+            : "text-[14.5px] leading-[1.78] text-[#1E293B] dark:text-[#D4D4D8]",
         className ?? "",
       ].join(" ")}
     >
@@ -152,7 +198,7 @@ export function MarkdownView({
                   ? "mb-3.5 mt-9 scroll-mt-6 text-[20px] font-bold leading-snug tracking-tight text-ink first:mt-0"
                   : isPop
                     ? "mb-1 mt-2 text-[13px] font-semibold text-ink first:mt-0"
-                    : "mb-2 mt-4 text-[16px] font-semibold tracking-tight text-ink first:mt-0"
+                    : "mb-2.5 mt-6 text-[16.5px] font-bold tracking-tight text-ink first:mt-0"
               }
             >
               {children}
@@ -166,7 +212,7 @@ export function MarkdownView({
                   ? "mb-2.5 mt-7 scroll-mt-6 text-[16.5px] font-semibold leading-snug text-ink first:mt-0"
                   : isPop
                     ? "mb-1 mt-1.5 text-[13px] font-semibold text-ink first:mt-0"
-                    : "mb-1.5 mt-3.5 text-[14.5px] font-semibold text-ink first:mt-0"
+                    : "mb-2 mt-5 text-[15px] font-semibold text-ink first:mt-0"
               }
             >
               {children}
@@ -190,10 +236,10 @@ export function MarkdownView({
             <p
               className={
                 isDoc
-                  ? "mb-4 text-ink/90 last:mb-0"
+                  ? "mb-4 text-ink/90 dark:text-[#D4D4D8] last:mb-0"
                   : isPop
-                    ? "mb-1.5 text-ink-secondary last:mb-0"
-                    : "mb-2.5 text-ink/95 last:mb-0"
+                    ? "mb-1.5 text-ink-secondary dark:text-[#D4D4D8] last:mb-0"
+                    : "mb-3.5 text-ink/90 dark:text-[#D4D4D8] last:mb-0"
               }
             >
               {children}
@@ -207,7 +253,7 @@ export function MarkdownView({
                   ? "mb-4 ml-6 list-disc space-y-2 marker:text-ink-muted"
                   : isPop
                     ? "mb-1.5 ml-4 list-disc space-y-0.5 marker:text-ink-muted"
-                    : "mb-3 ml-5 list-disc space-y-1 marker:text-accent/70"
+                    : "mb-3.5 ml-5 list-disc space-y-1.5 marker:text-ink-muted/80"
               }
             >
               {children}
@@ -220,7 +266,7 @@ export function MarkdownView({
                   ? "mb-4 ml-6 list-decimal space-y-2 marker:text-ink-muted"
                   : isPop
                     ? "mb-1.5 ml-4 list-decimal space-y-0.5 marker:text-ink-muted"
-                    : "mb-3 ml-5 list-decimal space-y-1 marker:text-accent/80"
+                    : "mb-3.5 ml-5 list-decimal space-y-1.5 marker:text-ink-muted/90"
               }
             >
               {children}
@@ -230,10 +276,10 @@ export function MarkdownView({
             <li
               className={
                 isDoc
-                  ? "pl-1 leading-[1.8] text-ink/90"
+                  ? "pl-1 leading-[1.8] text-ink/90 dark:text-[#D4D4D8]"
                   : isPop
-                    ? "leading-[1.65]"
-                    : "leading-7"
+                    ? "leading-[1.65] dark:text-[#D4D4D8]"
+                    : "pl-0.5 leading-[1.75] text-ink/90 dark:text-[#D4D4D8]"
               }
             >
               {children}
@@ -243,10 +289,10 @@ export function MarkdownView({
             <blockquote
               className={
                 isDoc
-                  ? "my-4 border-l-[3px] border-line-strong pl-4 py-0.5 text-[15px] leading-[1.85] text-ink/85 [&>p]:mb-1.5 [&>p:last-child]:mb-0"
+                  ? "highlight-quote my-4 rounded-r-[8px] py-2.5 pl-4 pr-3.5 text-[15px] leading-[1.82] text-[#1E293B] dark:text-[#D4D4D8] [&>p]:mb-1.5 [&>p:last-child]:mb-0"
                   : isPop
-                    ? "my-1.5 border-l-2 border-line-strong pl-2.5 text-ink-secondary"
-                    : "my-3 rounded-r-lg border-l-2 border-accent bg-accent-soft/50 py-2 pl-3.5 pr-3 text-ink-secondary"
+                    ? "my-1.5 border-l-2 border-line-strong pl-2.5 text-ink-secondary dark:text-[#D4D4D8]"
+                    : "highlight-quote my-3 rounded-r-[8px] py-2 pl-3.5 pr-3 text-[#1E293B] dark:text-[#D4D4D8]"
               }
             >
               {children}
@@ -264,10 +310,10 @@ export function MarkdownView({
               <code
                 className={
                   isDoc
-                    ? "rounded-md border border-line/90 bg-subtle/85 px-1.5 py-0.5 font-mono text-[13px] text-ink"
+                    ? "rounded-[5px] border border-[#DCE3EE] bg-[#F1F5FA] px-1.5 py-0.5 font-mono text-[13px] text-[#1E3A8A] dark:border-white/[0.08] dark:bg-[#252529] dark:text-[#D4D4D8]"
                     : isPop
-                      ? "rounded border border-line/80 bg-subtle px-1 py-0.2 font-mono text-[11.5px] text-ink"
-                      : "rounded-md border border-line/70 bg-subtle px-1.5 py-0.5 font-mono text-[12px] text-accent"
+                      ? "rounded border border-[#DCE3EE] bg-[#F1F5FA] px-1 py-0.2 font-mono text-[11.5px] text-[#1E3A8A] dark:border-white/[0.08] dark:bg-[#252529] dark:text-[#D4D4D8]"
+                      : "rounded-[5px] border border-[#DCE3EE] bg-[#F1F5FA] px-1.5 py-0.5 font-mono text-[12.5px] text-[#1E3A8A] dark:border-white/[0.08] dark:bg-[#252529] dark:text-[#D4D4D8]"
                 }
                 {...props}
               >
@@ -289,40 +335,54 @@ export function MarkdownView({
             );
           },
           table: ({ children }) => (
-            <div className="my-5 overflow-x-auto rounded-xl border border-line bg-surface">
-              <table className="w-full border-collapse text-left text-[13.5px]">{children}</table>
+            <div className="my-5 overflow-x-auto rounded-xl border border-line/85 bg-surface dark:border-white/[0.08] dark:bg-[#141416]">
+              <table className="md-table w-full border-collapse text-left text-[13.5px] [&_tbody_tr:last-child_td]:border-b-0">
+                {children}
+              </table>
             </div>
           ),
-          thead: ({ children }) => <thead className="bg-subtle/75 text-ink">{children}</thead>,
-          th: ({ children }) => (
-            <th className="border-b border-line px-4 py-2.5 font-semibold">{children}</th>
-          ),
-          td: ({ children }) => (
-            <td className="border-b border-line/60 px-4 py-2.5 align-top leading-relaxed text-ink-secondary">
+          thead: ({ children }) => (
+            <thead className="bg-subtle/55 text-ink dark:bg-[#1C1C20] dark:text-[#F4F4F5]">
               {children}
-            </td>
+            </thead>
           ),
+          th: ({ children }) => (
+            <th className="border-b border-line/85 px-4 py-2.5 text-[12.5px] font-semibold text-ink-secondary dark:border-white/[0.08] dark:text-[#D4D4D8]">
+              {children}
+            </th>
+          ),
+          td: ({ children }) => {
+            const plainLen = getTextContent(children).trim().length;
+            return (
+              <td
+                data-short-cell={plainLen > 0 && plainLen <= 14 ? "true" : undefined}
+                className="border-b border-line/60 px-4 py-2.5 align-top leading-relaxed text-ink/90 dark:border-white/[0.08] dark:text-[#D4D4D8]"
+              >
+                {children}
+              </td>
+            );
+          },
           a: ({ href, children }) => {
             if (href?.startsWith("#citation-") && onCitationClick) {
-              const marker = href.replace("#citation-", "");
-              const isActive = activeCitationMarker === marker;
+              const token = href.replace("#citation-", ""); // e.g. "S6-3"
+              const marker = token.split("-")[0];
+              const instanceId = `${citationScopeId}:${token}`;
+              const isActive = activeCitationId === instanceId;
               return (
                 <button
                   type="button"
                   data-citation-badge={marker}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onCitationClick(marker, e.currentTarget);
+                    onCitationClick(marker, e.currentTarget, instanceId);
                   }}
                   className={[
-                    "mx-0.5 inline-flex -translate-y-0.5 items-center rounded-md px-1.5 py-0.2 font-mono text-[11px] font-semibold transition",
-                    isActive
-                      ? "bg-accent text-accent-fg ring-2 ring-accent/30"
-                      : "bg-accent-soft text-accent hover:bg-accent hover:text-accent-fg",
+                    "mx-0.5 inline-flex -translate-y-[1px] items-center justify-center rounded-[5px] px-1.5 py-[3px] font-mono text-[11px] font-medium leading-none",
+                    isActive ? "cite-pill-active" : "cite-pill",
                   ].join(" ")}
-                  title={`点击核验来源 [${marker}]`}
+                  title={t.clickCitationTip(marker)}
                 >
-                  [{marker}]
+                  {marker}
                 </button>
               );
             }
@@ -345,9 +405,7 @@ export function MarkdownView({
               loading="lazy"
             />
           ),
-          hr: () => (
-            <hr className={isDoc ? "my-7 border-line/80" : "my-4 border-line"} />
-          ),
+          hr: () => <hr className={isDoc ? "my-7 border-line/80" : "my-5 border-line/70"} />,
         }}
       >
         {processed}

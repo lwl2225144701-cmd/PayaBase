@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Check, FileText, Square, Target, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, FileText, Square, X } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { DocumentItem, StudioTab } from "@/types";
 
 interface BottomScopeBarProps {
   activeTab: StudioTab;
+  variant?: "hero" | "dock";
   docs: DocumentItem[];
   scopedDocIds: string[]; // drawer-level scope (empty = all)
   busy: boolean;
@@ -12,16 +14,9 @@ interface BottomScopeBarProps {
   onStop?: () => void;
 }
 
-const PLACEHOLDERS: Record<StudioTab, string> = {
-  conflict_matrix: "微调冲突矩阵（如「聚焦 SLA 与性能指标」），或输入 @ 指定文档...",
-  key_rules: "微调规则表（如「重点提炼审批与金额红线」），或输入 @ 指定文档...",
-  one_page_brief: "微调一页纸综述（如「改为给管理层汇报视角」），或输入 @ 指定文档...",
-  flashcards: "微调核查闪卡（如「补充异常与回滚场景题」），或输入 @ 指定文档...",
-  ask: "向当前知识库自由提问，或输入 @ 指定文档范围...",
-};
-
 export function BottomScopeBar({
   activeTab,
+  variant = "dock",
   docs,
   scopedDocIds,
   busy,
@@ -29,15 +24,26 @@ export function BottomScopeBar({
   onSubmit,
   onStop,
 }: BottomScopeBarProps) {
+  const { t } = useI18n();
   const [text, setText] = useState("");
   const [mentionDocIds, setMentionDocIds] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // Clean up mentionDocIds if KB changed and docs no longer exist.
+  const isHero = variant === "hero";
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const minH = isHero ? 50 : 24;
+    const maxH = isHero ? 150 : 120;
+    el.style.height = `${Math.max(minH, Math.min(el.scrollHeight, maxH))}px`;
+  }, [text, isHero]);
+
   useEffect(() => {
     const valid = new Set(docs.map((d) => d.id));
     setMentionDocIds((prev) => {
@@ -69,7 +75,6 @@ export function BottomScopeBar({
     setMentionDocIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
-    // Strip trailing "@..." trigger text if user picked via typing @
     setText((prev) => prev.replace(/@[^\s@]*$/, "").trimEnd());
     inputRef.current?.focus();
   };
@@ -85,8 +90,7 @@ export function BottomScopeBar({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitCurrent = () => {
     if (busy || disabled) return;
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -96,16 +100,51 @@ export function BottomScopeBar({
     setText("");
   };
 
-  const effectiveBadgeCount = mentionDocIds.length > 0 ? mentionDocIds.length : scopedDocIds.length;
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitCurrent();
+  };
+
+  const placeholder = isHero
+    ? t.scopePlaceholderWelcome
+    : activeTab === "ask"
+      ? t.scopePlaceholderAsk
+      : activeTab === "conflict_matrix"
+        ? t.scopePlaceholderConflict
+        : activeTab === "key_rules"
+          ? t.scopePlaceholderRules
+          : activeTab === "one_page_brief"
+            ? t.scopePlaceholderBrief
+            : t.scopePlaceholderFlashcards;
+
+  const activeScopeCount =
+    mentionDocIds.length > 0
+      ? mentionDocIds.length
+      : scopedDocIds.length > 0
+        ? scopedDocIds.length
+        : 0;
+
+  const scopeText =
+    activeScopeCount > 0 && activeScopeCount < docs.length
+      ? t.scopeSelectedDocs(activeScopeCount, docs.length)
+      : t.scopeAllDocs(docs.length);
 
   return (
-    <div ref={containerRef} className="relative mx-auto w-full max-w-3xl px-4 pb-4 pt-2">
-      {/* Inline @Scope Document Picker Popover */}
+    <div ref={containerRef} className="relative w-full">
+      {/* Inline Document Scope Picker Popover */}
       {pickerOpen && docs.length > 0 && (
-        <div className="animate-pop-in absolute bottom-full left-4 right-4 mb-2 max-w-md rounded-2xl border border-line bg-surface p-2.5 shadow-popover">
+        <div
+          className={[
+            "animate-pop-in ceramic-card absolute left-0 right-0 z-40 max-w-md rounded-2xl p-2.5",
+            isHero ? "top-full mt-2" : "bottom-full mb-2.5",
+          ].join(" ")}
+        >
           <div className="mb-2 flex items-center justify-between gap-2 px-1.5">
-            <span className="text-[11.5px] font-semibold text-ink-secondary">
-              @Scope 指定本次文档范围（已选 {mentionDocIds.length || scopedDocIds.length || docs.length}/{docs.length}）
+            <span className="text-[11.5px] font-medium text-ink-secondary">
+              {t.scopePickerTitle(
+                mentionDocIds.length || scopedDocIds.length || docs.length,
+                docs.length
+              )}
             </span>
             <div className="flex items-center gap-2 text-[11px]">
               {mentionDocIds.length < docs.length && (
@@ -114,7 +153,7 @@ export function BottomScopeBar({
                   onClick={() => setMentionDocIds(docs.map((d) => d.id))}
                   className="font-medium text-ink-secondary hover:text-accent"
                 >
-                  全选
+                  {t.selectAll}
                 </button>
               )}
               {mentionDocIds.length > 0 && (
@@ -123,14 +162,14 @@ export function BottomScopeBar({
                   onClick={() => setMentionDocIds([])}
                   className="font-medium text-accent hover:underline"
                 >
-                  重置
+                  {t.reset}
                 </button>
               )}
             </div>
           </div>
           <div className="scrollbar-thin max-h-56 space-y-1 overflow-y-auto">
             {pickerDocs.length === 0 ? (
-              <div className="py-4 text-center text-xs text-ink-muted">未匹配到文档</div>
+              <div className="py-4 text-center text-xs text-ink-muted">{t.noMatchingDocs}</div>
             ) : (
               pickerDocs.map((doc) => {
                 const selected = mentionDocIds.includes(doc.id);
@@ -142,8 +181,8 @@ export function BottomScopeBar({
                     className={[
                       "flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition",
                       selected
-                        ? "bg-accent-soft text-accent font-medium"
-                        : "text-ink-secondary hover:bg-subtle hover:text-ink",
+                        ? "bg-accent-soft font-medium text-accent"
+                        : "text-ink-secondary hover:bg-subtle hover:text-ink dark:hover:bg-white/[0.06]",
                     ].join(" ")}
                   >
                     <span
@@ -157,9 +196,9 @@ export function BottomScopeBar({
                       {selected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
                     </span>
                     <FileText className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                    <span className="truncate flex-1">{doc.title}</span>
+                    <span className="flex-1 truncate">{doc.title}</span>
                     <span className="shrink-0 font-mono text-[10.5px] opacity-65">
-                      {doc.section_count} 节
+                      {t.sectionsUnit(doc.section_count)}
                     </span>
                   </button>
                 );
@@ -169,12 +208,30 @@ export function BottomScopeBar({
         </div>
       )}
 
-      {/* Main Floating Capsule (always clean single row, never stacks doc chips above) */}
+      {/* Ceramic Floating Input Capsule */}
       <form
         onSubmit={handleSubmit}
-        className="flex items-center gap-2.5 rounded-full border border-line bg-surface py-2 pl-2.5 pr-2 shadow-float transition focus-within:border-accent/70 focus-within:ring-4 focus-within:ring-accent/10"
+        className={`input-capsule rounded-[16px] ${isHero ? "p-4" : "px-4 py-3"}`}
       >
-        <div className="inline-flex shrink-0 items-center">
+        <textarea
+          ref={inputRef}
+          rows={isHero ? 2 : 1}
+          value={text}
+          disabled={disabled}
+          onChange={(e) => handleInputChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submitCurrent();
+            }
+          }}
+          placeholder={placeholder}
+          className={`scrollbar-thin block w-full resize-none bg-transparent leading-[1.6] text-ink outline-none placeholder:text-ink-muted disabled:opacity-50 ${
+            isHero ? "text-[14.5px]" : "text-[14px]"
+          }`}
+        />
+
+        <div className={`flex items-center justify-between gap-2 ${isHero ? "pt-2.5" : "pt-2"}`}>
           <button
             type="button"
             disabled={docs.length === 0}
@@ -183,30 +240,22 @@ export function BottomScopeBar({
               setPickerOpen((v) => !v);
             }}
             className={[
-              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-semibold transition disabled:opacity-40",
+              "inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-[12.5px] transition disabled:opacity-40",
               mentionDocIds.length > 0
-                ? "border-accent-border bg-accent-soft text-accent pr-2"
+                ? "border-accent-border bg-accent-soft font-medium text-accent pr-2"
                 : pickerOpen
                   ? "border-accent-border bg-accent-soft text-accent"
-                  : "border-accent-border/70 bg-accent-soft/75 text-accent hover:bg-accent-soft",
+                  : "border-line/75 bg-[#F3F6FA] text-[#475569] hover:border-line-strong hover:text-ink dark:border-white/[0.08] dark:bg-[#252529] dark:text-[#D4D4D8] dark:hover:border-white/[0.16] dark:hover:text-[#F4F4F5]",
             ].join(" ")}
             title={
               mentionDocIds.length > 0
-                ? `已指定 ${mentionDocIds.length} 篇文档：\n${mentionDocIds
-                    .map((id) => docById.get(id)?.title ?? id)
-                    .join("\n")}`
-                : "点击或输入 @ 指定本次参与的文档范围"
+                ? mentionDocIds.map((id) => docById.get(id)?.title ?? id).join("\n")
+                : t.scopeBtnTip
             }
           >
-            <Target className="h-3.5 w-3.5" />
-            <span>
-              {mentionDocIds.length > 0
-                ? `@Scope (${mentionDocIds.length})`
-                : effectiveBadgeCount > 0
-                  ? `@Scope (${effectiveBadgeCount})`
-                  : "@Scope"}
-            </span>
-            {mentionDocIds.length > 0 && (
+            <span className="font-mono text-[12px] text-ink-muted">@</span>
+            <span>{scopeText}</span>
+            {mentionDocIds.length > 0 ? (
               <span
                 role="button"
                 tabIndex={0}
@@ -220,45 +269,37 @@ export function BottomScopeBar({
                     setMentionDocIds([]);
                   }
                 }}
-                className="ml-0.5 rounded-full p-0.5 hover:bg-accent/15"
-                title="清除本次临时范围"
-                aria-label="清除本次临时范围"
+                className="ml-0.5 rounded p-0.5 hover:bg-accent/15"
+                title={t.scopeClearTip}
+                aria-label={t.scopeClearTip}
               >
                 <X className="h-3 w-3" />
               </span>
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-ink-muted" />
             )}
           </button>
+
+          {busy && onStop ? (
+            <button
+              type="button"
+              onClick={onStop}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-conflict text-white transition hover:opacity-90"
+              title={t.stopGenerating}
+            >
+              <Square className="h-3 w-3 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={busy || disabled || !text.trim()}
+              className="sapphire-enamel flex h-8 w-8 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-75"
+              title={activeTab === "ask" ? t.sendQuestion : t.refineDeliverable}
+            >
+              <ArrowUp className="h-4 w-4 stroke-[2.4]" />
+            </button>
+          )}
         </div>
-
-        <input
-          ref={inputRef}
-          type="text"
-          value={text}
-          disabled={disabled}
-          onChange={(e) => handleInputChange(e.target.value)}
-          placeholder={PLACEHOLDERS[activeTab]}
-          className="min-w-0 flex-1 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-muted disabled:opacity-50"
-        />
-
-        {busy && onStop ? (
-          <button
-            type="button"
-            onClick={onStop}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-conflict text-white shadow-card transition hover:opacity-90"
-            title="停止生成"
-          >
-            <Square className="h-3.5 w-3.5 fill-current" />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            disabled={busy || disabled || !text.trim()}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg shadow-card transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-35"
-            title={activeTab === "ask" ? "发送提问" : "按指令微调当前成品"}
-          >
-            <ArrowUp className="h-4.5 w-4.5 stroke-[2.4]" />
-          </button>
-        )}
       </form>
     </div>
   );

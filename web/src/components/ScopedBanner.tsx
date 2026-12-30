@@ -4,11 +4,11 @@ import {
   ChevronRight,
   FileText,
   Loader2,
-  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Wrench,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { DocumentItem, ToolTraceItem } from "@/types";
 
 interface ScopedBannerProps {
@@ -16,10 +16,12 @@ interface ScopedBannerProps {
   totalCount: number;
   ftsMS: number;
   fastPath?: boolean;
+  sectionCount?: number;
   scopedDocIds?: string[];
   scopedDocTitles?: string[];
   docs?: DocumentItem[];
   toolTrace?: ToolTraceItem[];
+  extraNotes?: string[];
   running?: boolean;
   onOpenSources?: () => void;
   onPreviewDoc?: (docId: string, docTitle: string) => void;
@@ -30,14 +32,17 @@ export function ScopedBanner({
   totalCount,
   ftsMS,
   fastPath,
+  sectionCount,
   scopedDocIds,
   scopedDocTitles,
   docs,
   toolTrace,
+  extraNotes,
   running,
   onOpenSources,
   onPreviewDoc,
 }: ScopedBannerProps) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
 
   const docEntries: { id: string; title: string }[] = [];
@@ -50,27 +55,29 @@ export function ScopedBanner({
       });
     });
   } else if (scopedDocTitles && scopedDocTitles.length > 0) {
-    scopedDocTitles.forEach((t, i) => docEntries.push({ id: String(i), title: t }));
+    scopedDocTitles.forEach((title, i) => docEntries.push({ id: String(i), title }));
   }
 
   const timingText = ftsMS > 0 ? `${ftsMS}ms` : "<1ms";
   const label = fastPath
-    ? `Scoped ${scopedCount} of ${totalCount} docs · Fast Path 直读 · ${timingText}`
-    : `Scoped ${scopedCount} of ${totalCount} docs · Verified via SQLite FTS5 · ${timingText}`;
+    ? t.scopedFastPath(scopedCount, totalCount, timingText)
+    : sectionCount && sectionCount > 0
+      ? t.scopedFTS5WithSections(scopedCount, sectionCount, timingText)
+      : t.scopedFTS5(scopedCount, totalCount, timingText);
 
   return (
-    <div className="inline-block max-w-full">
+    <div className="block max-w-full">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex max-w-full items-center gap-2 rounded-full border border-line bg-subtle/75 px-3 py-1 text-[12px] font-medium text-ink-secondary transition hover:border-line-strong hover:bg-subtle hover:text-ink"
+        className="inline-flex max-w-full items-center gap-2 py-0.5 text-[12px] text-ink-secondary transition hover:text-ink"
       >
         {running ? (
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-accent" />
         ) : fastPath ? (
-          <Sparkles className="h-3.5 w-3.5 shrink-0 text-aligned" />
+          <Sparkles className="h-3 w-3 shrink-0 text-aligned" />
         ) : (
-          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-aligned" />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent/75" />
         )}
         <span className="truncate">{label}</span>
         {open ? (
@@ -81,12 +88,12 @@ export function ScopedBanner({
       </button>
 
       {open && (
-        <div className="animate-pop-in mt-2 rounded-xl border border-line bg-subtle/45 p-3 text-xs">
+        <div className="animate-pop-in mt-2.5 rounded-xl border border-line bg-[#F8FAFD] p-3 text-xs dark:border-white/[0.08] dark:bg-[#1C1C20]">
           {docEntries.length > 0 && (
             <div>
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="font-medium text-ink-secondary">
-                  本次参与核验的文档（{docEntries.length}）
+                  {t.scopedDocsHeader(docEntries.length)}
                 </span>
                 {onOpenSources && (
                   <button
@@ -95,7 +102,7 @@ export function ScopedBanner({
                     className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-accent hover:bg-accent-soft"
                   >
                     <SlidersHorizontal className="h-3 w-3" />
-                    <span>调整 Sources 范围</span>
+                    <span>{t.adjustSourcesScope}</span>
                   </button>
                 )}
               </div>
@@ -106,7 +113,7 @@ export function ScopedBanner({
                     type="button"
                     disabled={!onPreviewDoc}
                     onClick={() => onPreviewDoc?.(d.id, d.title)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-[11.5px] text-ink-secondary transition hover:border-accent-border hover:text-accent disabled:cursor-default"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-[11.5px] text-ink-secondary transition hover:border-accent-border hover:text-accent disabled:cursor-default dark:border-white/[0.08] dark:bg-[#252529] dark:text-[#D4D4D8] dark:hover:text-[#F4F4F5]"
                   >
                     <FileText className="h-3 w-3 text-ink-muted" />
                     <span className="max-w-[200px] truncate">{d.title}</span>
@@ -116,28 +123,59 @@ export function ScopedBanner({
             </div>
           )}
 
-          {toolTrace && toolTrace.length > 0 && (
+          {((toolTrace && toolTrace.length > 0) || (extraNotes && extraNotes.length > 0)) && (
             <div className={docEntries.length > 0 ? "mt-2.5 border-t border-line pt-2.5" : ""}>
-              <div className="mb-1.5 flex items-center gap-1 font-medium text-ink-secondary">
-                <Wrench className="h-3 w-3 text-ink-muted" />
-                <span>检索步骤（{toolTrace.length} 步）</span>
-              </div>
-              <div className="space-y-1">
-                {toolTrace.map((t, i) => (
-                  <div
-                    key={`${t.tool}-${i}`}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-surface/80 px-2.5 py-1 text-[11.5px]"
-                  >
-                    <span className="truncate text-ink-secondary">
-                      <code className="mr-1.5 font-mono text-[11px] text-accent">{t.tool}</code>
-                      {t.summary}
-                    </span>
-                    <span className="shrink-0 font-mono text-[11px] text-ink-muted">
-                      {t.duration_ms}ms
-                    </span>
-                  </div>
-                ))}
-              </div>
+              {(() => {
+                const realTools = (toolTrace ?? []).filter((item) => item.tool !== "note");
+                const noteEntries = [
+                  ...(toolTrace ?? [])
+                    .filter((item) => item.tool === "note" && item.summary.trim())
+                    .map((item) => item.summary.trim()),
+                  ...(extraNotes ?? []).filter((n) => n.trim()),
+                ];
+                return (
+                  <>
+                    {realTools.length > 0 && (
+                      <div className="mb-1.5 flex items-center gap-1 font-medium text-ink-secondary">
+                        <Wrench className="h-3 w-3 text-ink-muted" />
+                        <span>{t.toolStepsHeader(realTools.length)}</span>
+                      </div>
+                    )}
+                    {noteEntries.length > 0 && (
+                      <div className="mb-2 space-y-1">
+                        {noteEntries.map((note, i) => (
+                          <div
+                            key={`note-${i}`}
+                            className="rounded-lg border border-line/60 bg-surface/70 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-ink-secondary dark:border-white/[0.08] dark:bg-[#141416] dark:text-[#D4D4D8]"
+                          >
+                            {note}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {realTools.length > 0 && (
+                      <div className="space-y-1">
+                        {realTools.map((item, i) => (
+                          <div
+                            key={`${item.tool}-${i}`}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-surface/80 px-2.5 py-1 text-[11.5px] dark:bg-[#252529]/80"
+                          >
+                            <span className="truncate text-ink-secondary dark:text-[#D4D4D8]">
+                              <code className="mr-1.5 font-mono text-[11px] text-accent dark:text-[#F4F4F5]">
+                                {item.tool}
+                              </code>
+                              {item.summary}
+                            </span>
+                            <span className="shrink-0 font-mono text-[11px] text-ink-muted">
+                              {item.duration_ms}ms
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
         </div>

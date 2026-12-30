@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
-  ChevronDown,
-  Code2,
   Copy,
   Download,
-  Eye,
   ListTree,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   RefreshCw,
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import type { DocumentItem } from "@/types";
 import { MarkdownView, slugifyHeading } from "./MarkdownView";
 
@@ -65,33 +64,18 @@ function extractTocHeadings(md: string, prefix: string): TocHeading[] {
   return out;
 }
 
-function formatFileTypeLabel(ft?: string): string {
-  switch ((ft || "").toLowerCase()) {
-    case "md":
-    case "markdown":
-      return "Markdown";
-    case "pdf":
-      return "PDF";
-    case "docx":
-      return "Word";
-    case "txt":
-      return "Plain Text";
-    default:
-      return "Document";
-  }
-}
-
 export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProps) {
+  const { t } = useI18n();
   const [doc, setDoc] = useState<DocumentItem | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [viewMode, setViewMode] = useState<"preview" | "source">("preview");
-  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const modeMenuRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
   const sourceLineRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -104,11 +88,11 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
       const fullDoc = await api.getDoc(target.kbId, target.docId);
       setDoc(fullDoc);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "加载文档全文失败");
+      setError(err instanceof Error ? err.message : t.loadDocFailed);
     } finally {
       setLoading(false);
     }
-  }, [target]);
+  }, [target, t.loadDocFailed]);
 
   useEffect(() => {
     if (!target) {
@@ -116,7 +100,7 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
       return;
     }
     setViewMode("preview");
-    setModeMenuOpen(false);
+    setMoreMenuOpen(false);
     void loadDocument();
   }, [target, loadDocument]);
 
@@ -124,13 +108,13 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
     if (!target) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (modeMenuOpen) setModeMenuOpen(false);
+        if (moreMenuOpen) setMoreMenuOpen(false);
         else onClose();
       }
     };
     const onDown = (e: MouseEvent) => {
-      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
-        setModeMenuOpen(false);
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -139,9 +123,8 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onDown);
     };
-  }, [target, modeMenuOpen, onClose]);
+  }, [target, moreMenuOpen, onClose]);
 
-  // Resolve cited line range when opened via [Sn] -> Open Section
   const highlightRange = useMemo(() => {
     if (!target || !doc) return null;
     if (target.startLine && target.startLine > 0) {
@@ -166,8 +149,6 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
     return null;
   }, [target, doc]);
 
-  // Split full Markdown cleanly along [start, end] line range ONLY when citing a passage.
-  // Keeps 100% lossless full document flow with zero card fragmentation.
   const fullMD = doc?.content_md ?? "";
   const allLines = useMemo(() => (fullMD ? fullMD.split("\n") : []), [fullMD]);
 
@@ -188,7 +169,6 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
     [fullMD, headingPrefix]
   );
 
-  // Auto-scroll smoothly to highlighted citation once document renders
   useEffect(() => {
     if (loading || !highlightRange) return;
     const timer = window.setTimeout(() => {
@@ -200,9 +180,8 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
 
   if (!target) return null;
 
-  const breadcrumbPath = target.kbName
-    ? `${target.kbName} / ${doc?.title || target.docTitle}`
-    : doc?.title || target.docTitle;
+  const docName = doc?.title || target.docTitle;
+  const fullPathTitle = target.kbName ? `${target.kbName} / ${docName}` : docName;
 
   const handleCopyAll = () => {
     if (!fullMD) return;
@@ -213,7 +192,7 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
 
   const handleDownloadMD = () => {
     if (!fullMD) return;
-    const base = (doc?.title || target.docTitle).replace(/[/\\?%*:|"<>]/g, "_");
+    const base = docName.replace(/[/\\?%*:|"<>]/g, "_");
     const fname = base.endsWith(".md") ? base : `${base}.md`;
     const blob = new Blob([fullMD], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -240,186 +219,194 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/25 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex justify-end bg-slate-900/15 backdrop-blur-[2px] dark:bg-black/45"
       onClick={onClose}
     >
       <aside
         className={[
-          "flex h-full w-full flex-col border-l border-line bg-surface shadow-float transition-[max-width] duration-200",
+          "flex h-full w-full flex-col border-l border-[#DCE3EE] bg-surface shadow-[-12px_0_36px_rgba(15,23,42,0.08),-2px_0_8px_rgba(15,23,42,0.03)] transition-[max-width] duration-200 dark:border-white/[0.08] dark:bg-[#141416] dark:shadow-[-16px_0_44px_rgba(0,0,0,0.6)]",
           expanded ? "max-w-[100vw]" : "max-w-[900px]",
         ].join(" ")}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Minimalist Editorial Top Bar (inspired by Typora / clean Markdown previewer) */}
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line/80 bg-surface px-4 md:px-6">
-          <div className="min-w-0 flex items-center gap-2">
-            <span
-              className="truncate text-[13px] font-medium text-ink-secondary"
-              title={breadcrumbPath}
-            >
-              {breadcrumbPath}
+        {/* 48px Ceramic Glass Top Bar (aligned flush with main h-12 topbar) */}
+        <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line/70 bg-[#F8FAFD]/85 px-5 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#141416]/85">
+          {/* Left Breadcrumb: KB (#94A3B8) / Filename (#0F172A font-medium) */}
+          <div className="flex min-w-0 items-center gap-1.5 text-[13px]" title={fullPathTitle}>
+            {target.kbName && (
+              <>
+                <span className="hidden max-w-[200px] shrink-0 truncate text-[#94A3B8] dark:text-ink-muted sm:inline">
+                  {target.kbName}
+                </span>
+                <span className="hidden select-none text-[#CBD5E1] dark:text-white/20 sm:inline">
+                  /
+                </span>
+              </>
+            )}
+            <span className="min-w-0 truncate font-medium text-[#0F172A] dark:text-ink">
+              {docName}
             </span>
             {highlightRange?.marker && (
-              <span className="shrink-0 rounded-md bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] font-semibold text-accent">
-                [{highlightRange.marker}] L{highlightRange.start}–{highlightRange.end}
+              <span className="sapphire-enamel ml-1 shrink-0 rounded-[5px] px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-none">
+                {highlightRange.marker} · L{highlightRange.start}–L{highlightRange.end}
               </span>
             )}
           </div>
 
+          {/* Right Controls: Mini Recessed Segmented Pill (阅读 | 原文) + Divider + Ghost Icons */}
           <div className="flex shrink-0 items-center gap-1.5">
-            <span className="hidden pr-1 text-[12.5px] font-medium text-ink-muted sm:inline">
-              {formatFileTypeLabel(doc?.file_type)}
-            </span>
-
-            {/* Refresh */}
-            <button
-              type="button"
-              onClick={() => void loadDocument()}
-              disabled={loading}
-              className="rounded-lg p-1.5 text-ink-secondary transition hover:bg-subtle hover:text-ink disabled:opacity-40"
-              title="重新加载文档"
-              aria-label="重新加载文档"
+            {/* Mini Recessed Segmented Pill */}
+            <div
+              className="recessed-track inline-flex items-center gap-0.5 rounded-[9px] p-[2px]"
+              role="tablist"
+              aria-label={t.viewModeMenuTip}
             >
-              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            </button>
-
-            {/* "M ⌄" Preview / Source / Export Menu */}
-            <div ref={modeMenuRef} className="relative">
               <button
                 type="button"
-                onClick={() => setModeMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1 text-xs font-semibold text-ink transition hover:border-line-strong hover:bg-subtle/60"
-                title="切换预览模式与导出选项"
+                role="tab"
+                aria-selected={viewMode === "preview"}
+                onClick={() => setViewMode("preview")}
+                className={[
+                  "rounded-[7px] px-2.5 py-1 text-[12px] font-medium leading-none transition",
+                  viewMode === "preview"
+                    ? "mode-tab-active"
+                    : "text-ink-secondary hover:text-ink",
+                ].join(" ")}
               >
-                <span className="inline-flex h-4.5 w-4.5 items-center justify-center rounded border border-line-strong bg-subtle/80 font-mono text-[10px] font-bold text-ink">
-                  {viewMode === "preview" ? "M" : "</>"}
-                </span>
-                <ChevronDown className="h-3.5 w-3.5 text-ink-muted" />
+                {t.readerModeRead}
               </button>
-
-              {modeMenuOpen && (
-                <div className="animate-pop-in absolute right-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-popover text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewMode("preview");
-                      setModeMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition ${
-                      viewMode === "preview"
-                        ? "bg-accent-soft font-semibold text-accent"
-                        : "text-ink-secondary hover:bg-subtle hover:text-ink"
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Eye className="h-3.5 w-3.5" />
-                      <span>全文排版预览</span>
-                    </span>
-                    {viewMode === "preview" && <Check className="h-3.5 w-3.5" />}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewMode("source");
-                      setModeMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition ${
-                      viewMode === "source"
-                        ? "bg-accent-soft font-semibold text-accent"
-                        : "text-ink-secondary hover:bg-subtle hover:text-ink"
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Code2 className="h-3.5 w-3.5" />
-                      <span>源码视图（行号）</span>
-                    </span>
-                    {viewMode === "source" && <Check className="h-3.5 w-3.5" />}
-                  </button>
-
-                  <div className="my-1 border-t border-line" />
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleCopyAll();
-                      setModeMenuOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-ink-secondary transition hover:bg-subtle hover:text-ink"
-                  >
-                    {copied ? (
-                      <Check className="h-3.5 w-3.5 text-aligned" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                    <span>{copied ? "已复制全文" : "复制全文 Markdown"}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleDownloadMD();
-                      setModeMenuOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-ink-secondary transition hover:bg-subtle hover:text-ink"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>下载 .md 文件</span>
-                  </button>
-                </div>
-              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === "source"}
+                onClick={() => setViewMode("source")}
+                className={[
+                  "rounded-[7px] px-2.5 py-1 text-[12px] font-medium leading-none transition",
+                  viewMode === "source"
+                    ? "mode-tab-active"
+                    : "text-ink-secondary hover:text-ink",
+                ].join(" ")}
+              >
+                {t.readerModeSource}
+              </button>
             </div>
 
-            {/* TOC Outline Toggle */}
-            {tocItems.length > 1 && (
+            <span className="mx-0.5 h-4 w-px bg-line/90 dark:bg-white/[0.08]" aria-hidden="true" />
+
+            {/* Borderless Ghost Icon Group: TOC, Fullscreen, More (...), Close */}
+            <div className="flex items-center gap-0.5">
+              {tocItems.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setTocOpen((v) => !v)}
+                  className={[
+                    "rounded-lg p-1.5 transition",
+                    tocOpen
+                      ? "bg-accent-soft text-accent"
+                      : "text-[#475569] hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink",
+                  ].join(" ")}
+                  title={t.tocToggleTip}
+                  aria-label={t.tocNavAria}
+                >
+                  <ListTree className="h-4 w-4" />
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => setTocOpen((v) => !v)}
-                className={`rounded-lg p-1.5 transition ${
-                  tocOpen
-                    ? "bg-accent-soft text-accent"
-                    : "text-ink-secondary hover:bg-subtle hover:text-ink"
-                }`}
-                title="显示 / 隐藏目录大纲"
-                aria-label="目录大纲"
+                onClick={() => setExpanded((v) => !v)}
+                className="rounded-lg p-1.5 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
+                title={expanded ? t.restoreReaderTip : t.expandReaderTip}
+                aria-label={expanded ? t.restoreReaderTip : t.expandReaderTip}
               >
-                <ListTree className="h-4 w-4" />
+                {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
-            )}
 
-            {/* Fullscreen / Drawer Width Toggle */}
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              className="rounded-lg p-1.5 text-ink-secondary transition hover:bg-subtle hover:text-ink"
-              title={expanded ? "还原侧滑阅读宽度" : "全屏沉浸阅读"}
-              aria-label="切换全屏阅读"
-            >
-              {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-            </button>
+              {/* ··· Overflow Menu (Refresh / Copy / Download) */}
+              <div ref={moreMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  className={[
+                    "rounded-lg p-1.5 transition",
+                    moreMenuOpen
+                      ? "bg-ink/[0.06] text-ink dark:bg-white/[0.08]"
+                      : "text-[#475569] hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink",
+                  ].join(" ")}
+                  title={t.moreActionsTip}
+                  aria-label={t.moreActionsTip}
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-ink-muted transition hover:bg-subtle hover:text-ink"
-              title="关闭文档预览"
-              aria-label="关闭文档预览"
-            >
-              <X className="h-4 w-4" />
-            </button>
+                {moreMenuOpen && (
+                  <div className="animate-pop-in ceramic-card absolute right-0 top-full z-40 mt-1.5 w-48 rounded-xl p-1.5 text-[12.5px]">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void loadDocument();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink disabled:opacity-40 dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                      <span>{t.refreshDocTip}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleCopyAll();
+                        setMoreMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
+                    >
+                      {copied ? (
+                        <Check className="h-3.5 w-3.5 text-aligned" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copied ? t.copiedFullMD : t.copyFullMD}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleDownloadMD();
+                        setMoreMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{t.downloadMD}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg p-1.5 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
+                title={t.closeReaderTip}
+                aria-label={t.closeReaderTip}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </header>
 
         {/* Main Reader Body: Optional TOC Sidebar + Continuous Full-Document Canvas */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Collapsible TOC Outline */}
           {tocOpen && tocItems.length > 0 && (
             <nav
-              className="scrollbar-thin hidden w-60 shrink-0 overflow-y-auto border-r border-line/80 bg-subtle/25 px-3 py-5 sm:block"
-              aria-label="文档目录"
+              className="scrollbar-thin hidden w-60 shrink-0 overflow-y-auto border-r border-line/70 bg-[#F8FAFD]/70 px-3 py-5 dark:border-white/[0.08] dark:bg-[#18181B] sm:block"
+              aria-label={t.tocNavAria}
             >
-              <div className="mb-2.5 px-2 text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                文档目录（{tocItems.length}）
+              <div className="mb-2.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                {t.tocHeader(tocItems.length)}
               </div>
               <div className="space-y-0.5">
                 {tocItems.map((item) => (
@@ -428,7 +415,7 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
                     type="button"
                     onClick={() => jumpToHeading(item)}
                     style={{ paddingLeft: `${Math.max(0, item.level - 1) * 12 + 8}px` }}
-                    className="block w-full truncate rounded-lg py-1.5 pr-2 text-left text-[12.5px] text-ink-secondary transition hover:bg-subtle hover:text-accent"
+                    className="block w-full truncate rounded-lg py-1.5 pr-2 text-left text-[12.5px] text-ink-secondary transition hover:bg-ink/[0.045] hover:text-accent dark:hover:bg-white/[0.06] dark:hover:text-ink"
                     title={item.text}
                   >
                     {item.text}
@@ -438,7 +425,6 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
             </nav>
           )}
 
-          {/* Seamless Full-Document Reading Area */}
           <div ref={scrollRef} className="scrollbar-thin flex-1 overflow-y-auto bg-surface">
             {loading ? (
               <div className="mx-auto max-w-[780px] space-y-4 px-7 py-10 md:px-12">
@@ -455,7 +441,7 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
                 </div>
               </div>
             ) : !fullMD ? (
-              <div className="py-20 text-center text-xs text-ink-muted">文档内容为空</div>
+              <div className="py-20 text-center text-xs text-ink-muted">{t.emptyDocContent}</div>
             ) : viewMode === "source" ? (
               /* Raw Markdown Source View with crisp line numbers */
               <div className="mx-auto max-w-[920px] px-4 py-6 md:px-8">
@@ -475,7 +461,7 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
                         data-source-line={lineNo}
                         className={[
                           "flex px-3",
-                          inHighlight ? "bg-accent-soft/75 border-l-2 border-accent" : "",
+                          inHighlight ? "highlight-quote" : "",
                         ].join(" ")}
                       >
                         <span className="w-11 shrink-0 select-none pr-4 text-right text-[11.5px] text-ink-muted/80">
@@ -503,18 +489,20 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
                     )}
                     <div
                       ref={highlightRef}
-                      className="my-5 -mx-4 rounded-r-xl border-l-[3px] border-accent bg-accent-soft/35 px-4 py-3 transition"
+                      className="highlight-quote my-5 -mx-4 rounded-r-xl px-4 py-3.5 transition"
                     >
-                      <div className="mb-2 flex items-center gap-2 text-[11.5px] font-semibold text-accent">
+                      <div className="mb-2 flex items-center gap-2 text-[11.5px] font-medium text-accent">
                         {highlightRange?.marker && (
-                          <span className="rounded bg-accent px-1.5 py-0.2 font-mono text-[10.5px] text-accent-fg">
-                            [{highlightRange.marker}]
+                          <span className="sapphire-enamel rounded-[5px] px-1.5 py-0.5 font-mono text-[10.5px] leading-none">
+                            {highlightRange.marker}
                           </span>
                         )}
-                        <span>
-                          引用定位
+                        <span className="font-mono text-[11.5px]">
+                          {t.citationAnchorLabel}
                           {highlightRange?.sectionNo ? ` · §${highlightRange.sectionNo}` : ""}
-                          {highlightRange ? ` · L${highlightRange.start}–${highlightRange.end}` : ""}
+                          {highlightRange
+                            ? ` · L${highlightRange.start}–L${highlightRange.end}`
+                            : ""}
                         </span>
                       </div>
                       <MarkdownView
@@ -539,19 +527,21 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
                   />
                 )}
 
-                {/* Quiet Editorial End Meta */}
                 {doc && (
                   <footer className="mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-4 text-[12px] text-ink-muted">
-                    <span>
-                      共 {doc.char_count.toLocaleString()} 字 · {doc.section_count} 个自然章节 ·{" "}
-                      {allLines.length} 行
+                    <span className="font-mono">
+                      {t.docEndStats(
+                        doc.char_count.toLocaleString(),
+                        doc.section_count,
+                        allLines.length
+                      )}
                     </span>
                     <button
                       type="button"
                       onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
                       className="font-medium text-ink-secondary hover:text-accent"
                     >
-                      回到顶部 ↑
+                      {t.backToTop}
                     </button>
                   </footer>
                 )}

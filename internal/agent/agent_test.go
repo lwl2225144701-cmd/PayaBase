@@ -142,12 +142,15 @@ func TestRunnerToolPathMultiRoundAndDedup(t *testing.T) {
 
 	mock := &mockLLM{
 		turns: []func([]llm.Message, []llm.ToolDef, llm.DeltaFunc) (*llm.ChatResult, error){
-			// Turn 1: LLM calls search_kb
-			func(messages []llm.Message, tools []llm.ToolDef, _ llm.DeltaFunc) (*llm.ChatResult, error) {
+			// Turn 1: LLM emits transition monologue + calls search_kb
+			func(messages []llm.Message, tools []llm.ToolDef, onDelta llm.DeltaFunc) (*llm.ChatResult, error) {
 				if len(tools) != 4 {
 					t.Errorf("expected 4 tools, got %d", len(tools))
 				}
+				preamble := "我来检索一下差旅住宿标准相关文档。"
+				_ = onDelta(preamble)
 				return &llm.ChatResult{
+					Content: preamble,
 					ToolCalls: []llm.ToolCall{{
 						ID:        "tc_1",
 						Name:      "search_kb",
@@ -200,13 +203,23 @@ func TestRunnerToolPathMultiRoundAndDedup(t *testing.T) {
 	if res.FastPath {
 		t.Error("expected FastPath=false for large KB")
 	}
-	if len(res.ToolTrace) != 2 || res.ToolTrace[0].Tool != "search_kb" || res.ToolTrace[1].Tool != "read_section" {
+	if len(res.ToolTrace) != 3 || res.ToolTrace[0].Tool != "note" || res.ToolTrace[1].Tool != "search_kb" || res.ToolTrace[2].Tool != "read_section" {
 		t.Errorf("unexpected tool trace: %+v", res.ToolTrace)
+	}
+	if strings.Contains(res.Answer, "我来检索") {
+		t.Errorf("transition monologue must be folded out of final answer, got: %s", res.Answer)
 	}
 	if len(res.Citations) != 2 || res.Citations[0].Marker != "S1" || res.Citations[1].Marker != "S3" {
 		t.Errorf("expected verified [S1] & [S3] (with [S88] dropped), got %+v", res.Citations)
 	}
-	if len(eventTypes) < 3 || eventTypes[0] != "scope" || eventTypes[1] != "tool_start" || eventTypes[len(eventTypes)-1] != "citations" {
+	hasReset := false
+	for _, et := range eventTypes {
+		if et == "answer_reset" {
+			hasReset = true
+			break
+		}
+	}
+	if !hasReset || len(eventTypes) < 4 || eventTypes[0] != "scope" || eventTypes[len(eventTypes)-1] != "citations" {
 		t.Errorf("unexpected event sequence: %v", eventTypes)
 	}
 	if res.ScopeMeta == nil || res.ScopeMeta.ScopedDocs != 1 || res.ScopeMeta.TotalDocs != 1 {

@@ -1,10 +1,14 @@
 # PayaBase 文档索引
 
-按功能模块归类存放设计规划、最终定稿 UI 原型图与交互参考 Demo。
+按功能模块归类存放设计规划、最终定稿 UI 原型图与交互样式模版。
 
 ## 1. 主工作台与产品形态（`docs/product/`）
-- [product-redesign.md](./product/product-redesign.md)：PayaBase 轻量化实用交付工作台重构方案、DeepSeek 冷灰蓝视觉规范与多文档交互设计
-- [payabase-ui-concept.jpg](./product/assets/payabase-ui-concept.jpg)：主工作台最终定稿 UI 原型图
+- [product-redesign.md](./product/product-redesign.md)：PayaBase 轻量化知识工作台最终定稿规范（陶瓷雪白 + 深海宝石蓝釉面视觉令牌、精密原生字体栈、三段式滚动架构与 `[Sn]` 侧翼核查交互）
+- [workspace-ui-demo.html](./product/workspace-ui-demo.html)：主工作台最终定稿样式模版（浏览器直接打开即可对照像素级光影、字体、欢迎态/对话态与 `[S1]–[S3]` 浮窗交互）
+- `product/assets/`：最终定稿 UI 效果图
+  - [payabase-ui-welcome.jpg](./product/assets/payabase-ui-welcome.jpg)（欢迎态 · 居中输入舱与交付物快捷卡）
+  - [payabase-ui-chat.jpg](./product/assets/payabase-ui-chat.jpg)（对话态 · 无框正文与右侧 `[S2]` 原文核查浮窗）
+  - [payabase-ui-concept.jpg](./product/assets/payabase-ui-concept.jpg)（冲突对比矩阵参考原型）
 
 ## 2. 原生追踪与评测平台（`docs/eval/`）
 - [eval-and-observability-plan.md](./eval/eval-and-observability-plan.md)：纯 Go + SQLite 原生追踪与评测中心（`/eval`）架构、数据模型、UI 规范与 M1–M3 落地路线
