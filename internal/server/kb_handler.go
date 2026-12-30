@@ -224,8 +224,16 @@ func (s *Server) handleUploadDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse document synchronously in pure Go.
-	parsed, err := parser.Parse(filename, data)
+	docID := uuid.NewString()
+	assetPrefix := fmt.Sprintf("/api/kbs/%s/docs/%s/assets", kbID, docID)
+	pdfCfg := s.loadPDFParserConfig(r.Context())
+
+	// Parse document synchronously in pure Go (or configured MinerU/VLM engine for PDFs).
+	parsed, err := parser.ParseWithOptions(filename, data, parser.ParseOptions{
+		Context:        r.Context(),
+		AssetURLPrefix: assetPrefix,
+		PDFParser:      pdfCfg,
+	})
 	if err != nil {
 		if errors.Is(err, parser.ErrUnsupportedType) || errors.Is(err, parser.ErrEmptyContent) {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -236,7 +244,6 @@ func (s *Server) handleUploadDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	docID := uuid.NewString()
 	kbDir := filepath.Join(s.cfg.FilesDir, kbID)
 	if err := os.MkdirAll(kbDir, 0o755); err != nil {
 		s.logger.Error("create kb files dir failed", "err", err)
@@ -248,6 +255,26 @@ func (s *Server) handleUploadDoc(w http.ResponseWriter, r *http.Request) {
 		s.logger.Error("write file failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "保存原文件失败")
 		return
+	}
+
+	assetsDir := filepath.Join(kbDir, docID+"_assets")
+	if len(parsed.Assets) > 0 {
+		if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+			_ = os.Remove(storedPath)
+			s.logger.Error("create doc assets dir failed", "err", err)
+			writeError(w, http.StatusInternalServerError, "创建图片资源目录失败")
+			return
+		}
+		for _, asset := range parsed.Assets {
+			assetPath := filepath.Join(assetsDir, filepath.Base(asset.Filename))
+			if err := os.WriteFile(assetPath, asset.Data, 0o644); err != nil {
+				_ = os.Remove(storedPath)
+				_ = os.RemoveAll(assetsDir)
+				s.logger.Error("write doc asset failed", "asset", asset.Filename, "err", err)
+				writeError(w, http.StatusInternalServerError, "保存文档插图失败")
+				return
+			}
+		}
 	}
 
 	title := strings.TrimSpace(r.FormValue("title"))
@@ -270,6 +297,7 @@ func (s *Server) handleUploadDoc(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.store.CreateDocumentWithSections(r.Context(), doc, parsed.Sections); err != nil {
 		_ = os.Remove(storedPath)
+		_ = os.RemoveAll(assetsDir)
 		s.logger.Error("persist document failed", "doc_id", docID, "err", err)
 		writeError(w, http.StatusInternalServerError, "文档入库失败")
 		return
@@ -280,8 +308,122 @@ func (s *Server) handleUploadDoc(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"data": doc,
 		"meta": map[string]any{
-			"duplicate":  false,
-			"latency_ms": time.Since(start).Milliseconds(),
+			"duplicate":   false,
+			"asset_count": len(parsed.Assets),
+			"pdf_mode":    pdfCfg.Mode,
+			"latency_ms":  time.Since(start).Milliseconds(),
+		},
+	})
+}
+
+// handleReparseDoc re-parses an existing document directly from its immutable original
+// file on disk using the latest parser & active PDFParserConfig, atomically updating
+// documents, doc_sections, doc_sections_fts, and extracted image assets.
+func (s *Server) handleReparseDoc(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	kbID := r.PathValue("kb_id")
+	docID := r.PathValue("doc_id")
+
+	existing, err := s.store.GetDocument(r.Context(), kbID, docID, false)
+	if isNotFound(err) {
+		writeError(w, http.StatusNotFound, "文档不存在")
+		return
+	}
+	if err != nil {
+		s.logger.Error("load doc for reparse failed", "doc_id", docID, "err", err)
+		writeError(w, http.StatusInternalServerError, "查询文档失败")
+		return
+	}
+
+	rawBytes, err := os.ReadFile(existing.FilePath)
+	if err != nil {
+		s.logger.Error("read raw doc file failed", "path", existing.FilePath, "err", err)
+		writeError(w, http.StatusNotFound, "未找到原始文档文件，无法重新解析")
+		return
+	}
+
+	filename := existing.Title
+	if !strings.HasSuffix(strings.ToLower(filename), "."+existing.FileType) {
+		filename = filename + "." + existing.FileType
+	}
+	assetPrefix := fmt.Sprintf("/api/kbs/%s/docs/%s/assets", kbID, docID)
+	pdfCfg := s.loadPDFParserConfig(r.Context())
+
+	parsed, err := parser.ParseWithOptions(filename, rawBytes, parser.ParseOptions{
+		Context:        r.Context(),
+		AssetURLPrefix: assetPrefix,
+		PDFParser:      pdfCfg,
+	})
+	if err != nil {
+		if errors.Is(err, parser.ErrEmptyContent) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.logger.Warn("reparse doc failed", "doc_id", docID, "err", err)
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("重新解析失败: %v", err))
+		return
+	}
+
+	kbDir := filepath.Join(s.cfg.FilesDir, kbID)
+	assetsDir := filepath.Join(kbDir, docID+"_assets")
+	tmpAssetsDir := ""
+	if len(parsed.Assets) > 0 {
+		tmpAssetsDir = filepath.Join(kbDir, fmt.Sprintf("%s_assets_tmp_%s", docID, uuid.NewString()[:8]))
+		if err := os.MkdirAll(tmpAssetsDir, 0o755); err != nil {
+			writeError(w, http.StatusInternalServerError, "创建临时图片资源目录失败")
+			return
+		}
+		for _, asset := range parsed.Assets {
+			assetPath := filepath.Join(tmpAssetsDir, filepath.Base(asset.Filename))
+			if err := os.WriteFile(assetPath, asset.Data, 0o644); err != nil {
+				_ = os.RemoveAll(tmpAssetsDir)
+				writeError(w, http.StatusInternalServerError, "写入文档插图失败")
+				return
+			}
+		}
+	}
+
+	existing.ContentMD = parsed.ContentMD
+	existing.Outline = parsed.Outline
+	existing.CharCount = parsed.CharCount
+	if err := s.store.UpdateDocumentContentAndSections(r.Context(), existing, parsed.Sections); err != nil {
+		if tmpAssetsDir != "" {
+			_ = os.RemoveAll(tmpAssetsDir)
+		}
+		s.logger.Error("update reparsed document failed", "doc_id", docID, "err", err)
+		writeError(w, http.StatusInternalServerError, "更新文档索引失败")
+		return
+	}
+
+	// Atomically swap new asset directory into place only after DB commit succeeded.
+	backupDir := filepath.Join(kbDir, fmt.Sprintf("%s_assets_old_%s", docID, uuid.NewString()[:8]))
+	hadOld := false
+	if _, statErr := os.Stat(assetsDir); statErr == nil {
+		if err := os.Rename(assetsDir, backupDir); err == nil {
+			hadOld = true
+		}
+	}
+	if tmpAssetsDir != "" {
+		if err := os.Rename(tmpAssetsDir, assetsDir); err != nil {
+			// Roll back old assets if rename failed unexpectedly.
+			if hadOld {
+				_ = os.Rename(backupDir, assetsDir)
+			}
+			_ = os.RemoveAll(tmpAssetsDir)
+			s.logger.Error("swap reparsed assets dir failed", "doc_id", docID, "err", err)
+		} else if hadOld {
+			_ = os.RemoveAll(backupDir)
+		}
+	} else if hadOld {
+		_ = os.RemoveAll(backupDir)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": existing,
+		"meta": map[string]any{
+			"asset_count": len(parsed.Assets),
+			"pdf_mode":    pdfCfg.Mode,
+			"latency_ms":  time.Since(start).Milliseconds(),
 		},
 	})
 }
@@ -343,6 +485,78 @@ func (s *Server) handleGetDocSections(w http.ResponseWriter, r *http.Request) {
 	writeData(w, http.StatusOK, sections)
 }
 
+func (s *Server) handleGetDocAsset(w http.ResponseWriter, r *http.Request) {
+	kbID := r.PathValue("kb_id")
+	docID := r.PathValue("doc_id")
+	rawName := r.PathValue("filename")
+
+	if !isSafeAssetFilename(rawName) {
+		writeError(w, http.StatusBadRequest, "无效的资源文件名")
+		return
+	}
+	if _, err := s.store.GetDocument(r.Context(), kbID, docID, false); isNotFound(err) {
+		writeError(w, http.StatusNotFound, "文档不存在")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, "查询文档失败")
+		return
+	}
+
+	assetPath := filepath.Join(s.cfg.FilesDir, kbID, docID+"_assets", rawName)
+	data, err := os.ReadFile(assetPath)
+	if errors.Is(err, os.ErrNotExist) {
+		writeError(w, http.StatusNotFound, "图片资源不存在")
+		return
+	}
+	if err != nil {
+		s.logger.Error("read doc asset failed", "path", assetPath, "err", err)
+		writeError(w, http.StatusInternalServerError, "读取图片资源失败")
+		return
+	}
+
+	contentType := "application/octet-stream"
+	ext := strings.ToLower(filepath.Ext(rawName))
+	switch ext {
+	case ".png":
+		contentType = "image/png"
+	case ".jpg", ".jpeg":
+		contentType = "image/jpeg"
+	case ".gif":
+		contentType = "image/gif"
+	case ".webp":
+		contentType = "image/webp"
+	case ".svg":
+		contentType = "image/svg+xml"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if ext == ".svg" {
+		// Prevent stored XSS if an uploaded SVG contains inline <script> and is opened directly.
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	} else {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'")
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func isSafeAssetFilename(name string) bool {
+	if name == "" || len(name) > 128 || name != filepath.Base(name) {
+		return false
+	}
+	if strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	for _, r := range name {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) handleDeleteDoc(w http.ResponseWriter, r *http.Request) {
 	kbID := r.PathValue("kb_id")
 	docID := r.PathValue("doc_id")
@@ -359,6 +573,7 @@ func (s *Server) handleDeleteDoc(w http.ResponseWriter, r *http.Request) {
 	if filePath != "" {
 		_ = os.Remove(filePath)
 	}
+	_ = os.RemoveAll(filepath.Join(s.cfg.FilesDir, kbID, docID+"_assets"))
 	writeData(w, http.StatusOK, map[string]string{"deleted": docID})
 }
 

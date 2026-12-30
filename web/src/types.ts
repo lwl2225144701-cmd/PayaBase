@@ -93,6 +93,27 @@ export interface ConnectionTestResult {
   latency_ms: number;
 }
 
+export type PDFParserMode = "builtin" | "mineru" | "vlm";
+
+export interface PDFParserSettings {
+  mode: PDFParserMode;
+  endpoint: string;
+  model_name: string;
+  max_pages: number;
+  timeout_sec: number;
+  has_api_key: boolean;
+  pdf_renderer: string;
+}
+
+export interface PDFParserSettingsPayload {
+  mode: PDFParserMode;
+  endpoint: string;
+  api_key?: string;
+  model_name: string;
+  max_pages: number;
+  timeout_sec: number;
+}
+
 export interface Conversation {
   id: string;
   kb_id: string;

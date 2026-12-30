@@ -1,6 +1,7 @@
 package server
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"payabase/internal/config"
@@ -38,7 +40,7 @@ func setupTestServer(t *testing.T, accessToken string) (*httptest.Server, string
 		SecretKey:     bytes.Repeat([]byte{1}, 32),
 		AccessToken:   accessToken,
 		CORSOrigins:   []string{"http://localhost:5173"},
-		MaxUploadSize: 10 << 20,
+		MaxUploadSize: 32 << 20,
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -198,4 +200,104 @@ func TestAccessTokenMiddleware(t *testing.T) {
 		t.Fatalf("expected 200 with token, got %v", resp.StatusCode)
 	}
 	resp.Body.Close()
+}
+
+func TestDocxAssetServeAndCleanup(t *testing.T) {
+	ts, filesDir := setupTestServer(t, "")
+	client := ts.Client()
+
+	// Create KB
+	resp, err := client.Post(ts.URL+"/api/kbs", "application/json", bytes.NewBufferString(`{"name":"图文测试"}`))
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create kb failed: %v", err)
+	}
+	var kbResp struct {
+		Data db.KnowledgeBase `json:"data"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&kbResp)
+	resp.Body.Close()
+	kbID := kbResp.Data.ID
+
+	// Build minimal DOCX with 1 embedded PNG
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	pngBytes := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00}
+	files := map[string][]byte{
+		"word/_rels/document.xml.rels": []byte(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="media/image1.png"/></Relationships>`),
+		"word/document.xml":            []byte(`<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body><w:p><w:r><w:t>插图测试</w:t></w:r><w:r><w:drawing><wp:docPr descr="示例图"/><a:blip r:embed="rId1"/></w:drawing></w:r></w:p></w:body></w:document>`),
+		"word/media/image1.png":        pngBytes,
+	}
+	for name, content := range files {
+		w, _ := zw.Create(name)
+		_, _ = w.Write(content)
+	}
+	_ = zw.Close()
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, _ := mw.CreateFormFile("file", "sample.docx")
+	_, _ = fw.Write(zipBuf.Bytes())
+	_ = mw.Close()
+
+	resp, err = client.Post(ts.URL+"/api/kbs/"+kbID+"/docs", mw.FormDataContentType(), &body)
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload docx failed: status=%d err=%v", resp.StatusCode, err)
+	}
+	var upResp struct {
+		Data db.Document    `json:"data"`
+		Meta map[string]any `json:"meta"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&upResp)
+	resp.Body.Close()
+	docID := upResp.Data.ID
+
+	if upResp.Meta["asset_count"] != float64(1) {
+		t.Fatalf("expected asset_count=1, got %v", upResp.Meta)
+	}
+
+	// Verify asset endpoint serves exact PNG bytes with safe CSP header
+	assetURL := ts.URL + "/api/kbs/" + kbID + "/docs/" + docID + "/assets/img_01.png"
+	resp, err = client.Get(assetURL)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("get asset failed: status=%d err=%v", resp.StatusCode, err)
+	}
+	gotBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !bytes.Equal(gotBytes, pngBytes) || resp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("unexpected asset response: ct=%q len=%d", resp.Header.Get("Content-Type"), len(gotBytes))
+	}
+	if resp.Header.Get("Content-Security-Policy") == "" {
+		t.Fatalf("expected Content-Security-Policy header on asset response")
+	}
+
+	// Verify SVG assets always enforce sandbox CSP to mitigate stored XSS
+	svgPath := filepath.Join(filesDir, kbID, docID+"_assets", "evil.svg")
+	_ = os.WriteFile(svgPath, []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`), 0o644)
+	resp, err = client.Get(ts.URL + "/api/kbs/" + kbID + "/docs/" + docID + "/assets/evil.svg")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("get svg asset failed: status=%d err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") || !strings.Contains(csp, "default-src 'none'") {
+		t.Fatalf("expected sandbox CSP for SVG asset, got %q", csp)
+	}
+
+	// Verify document content_md references the asset URL cleanly
+	resp, _ = client.Get(ts.URL + "/api/kbs/" + kbID + "/docs/" + docID)
+	var docResp struct {
+		Data db.Document `json:"data"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&docResp)
+	resp.Body.Close()
+	if !strings.Contains(docResp.Data.ContentMD, "/api/kbs/"+kbID+"/docs/"+docID+"/assets/img_01.png") {
+		t.Fatalf("expected asset link in content_md, got:\n%s", docResp.Data.ContentMD)
+	}
+
+	// Delete doc cleans up _assets directory
+	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/kbs/"+kbID+"/docs/"+docID, nil)
+	resp, _ = client.Do(delReq)
+	resp.Body.Close()
+	if _, err := os.Stat(filepath.Join(filesDir, kbID, docID+"_assets")); !os.IsNotExist(err) {
+		t.Errorf("expected _assets dir removed on doc delete")
+	}
 }

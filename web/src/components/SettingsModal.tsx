@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
   Cpu,
+  FileScan,
   KeyRound,
   Loader2,
   Pencil,
@@ -15,7 +16,13 @@ import {
 } from "lucide-react";
 import { api, getAccessToken, setAccessToken } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import type { ConnectionTestResult, ModelFormPayload, ModelView } from "@/types";
+import type {
+  ConnectionTestResult,
+  ModelFormPayload,
+  ModelView,
+  PDFParserMode,
+  PDFParserSettings,
+} from "@/types";
 import { useToast } from "./Toast";
 
 interface ProviderPreset {
@@ -64,11 +71,33 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
 
   const [tokenInput, setTokenInput] = useState(() => getAccessToken());
 
+  // Pluggable PDF Parser state
+  const [pdfCfg, setPdfCfg] = useState<PDFParserSettings | null>(null);
+  const [pdfMode, setPdfMode] = useState<PDFParserMode>("builtin");
+  const [pdfEndpoint, setPdfEndpoint] = useState("");
+  const [pdfModelName, setPdfModelName] = useState("");
+  const [pdfApiKey, setPdfApiKey] = useState("");
+  const [pdfMaxPages, setPdfMaxPages] = useState(12);
+  const [pdfSaving, setPdfSaving] = useState(false);
+  const [pdfTesting, setPdfTesting] = useState(false);
+  const [pdfTestRes, setPdfTestRes] = useState<ConnectionTestResult | null>(null);
+
   const loadModels = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await api.listModels();
+      const [list, pdfSettings] = await Promise.all([
+        api.listModels(),
+        api.getPDFParserSettings().catch(() => null),
+      ]);
       setModels(list);
+      if (pdfSettings) {
+        setPdfCfg(pdfSettings);
+        setPdfMode(pdfSettings.mode);
+        setPdfEndpoint(pdfSettings.endpoint);
+        setPdfModelName(pdfSettings.model_name);
+        setPdfMaxPages(pdfSettings.max_pages || 12);
+        setPdfApiKey("");
+      }
     } catch (err) {
       toast(err instanceof Error ? err.message : t.errLoadModels, "error");
     } finally {
@@ -214,6 +243,63 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
       toast(t.toastDeleted(m.label), "success");
     } catch (err) {
       toast(err instanceof Error ? err.message : t.errDeleteFailed, "error");
+    }
+  };
+
+  const handleSavePDFParser = async () => {
+    setPdfSaving(true);
+    setPdfTestRes(null);
+    try {
+      const saved = await api.updatePDFParserSettings({
+        mode: pdfMode,
+        endpoint: pdfEndpoint.trim(),
+        model_name: pdfModelName.trim(),
+        max_pages: pdfMaxPages,
+        timeout_sec: 120,
+        ...(pdfApiKey.trim() !== "" ? { api_key: pdfApiKey.trim() } : {}),
+      });
+      setPdfCfg(saved);
+      setPdfApiKey("");
+      toast(
+        locale === "zh"
+          ? `PDF 解析引擎已切换为 ${
+              saved.mode === "builtin"
+                ? "内置纯 Go"
+                : saved.mode === "mineru"
+                  ? "MinerU / Docling"
+                  : "视觉模型 VLM"
+            }`
+          : `PDF parser updated (${saved.mode})`,
+        "success"
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : t.errSaveFailed, "error");
+    } finally {
+      setPdfSaving(false);
+    }
+  };
+
+  const handleTestPDFParser = async () => {
+    setPdfTesting(true);
+    setPdfTestRes(null);
+    try {
+      const res = await api.testPDFParserSettings({
+        mode: pdfMode,
+        endpoint: pdfEndpoint.trim(),
+        model_name: pdfModelName.trim(),
+        max_pages: pdfMaxPages,
+        timeout_sec: 120,
+        ...(pdfApiKey.trim() !== "" ? { api_key: pdfApiKey.trim() } : {}),
+      });
+      setPdfTestRes(res);
+    } catch (err) {
+      setPdfTestRes({
+        ok: false,
+        message: err instanceof Error ? err.message : t.errTestFailed,
+        latency_ms: 0,
+      });
+    } finally {
+      setPdfTesting(false);
     }
   };
 
@@ -569,6 +655,213 @@ export function SettingsModal({ open, onClose, onModelsUpdated }: SettingsModalP
                     ))}
                   </div>
                 )}
+              </div>
+
+              {/* Pluggable Enhanced PDF Parser (Builtin / MinerU-Docling HTTP / VLM) */}
+              <div className="rounded-xl border border-line bg-subtle/35 p-4 dark:bg-[#141416]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                    <FileScan className="h-3.5 w-3.5 text-accent" />
+                    <span>{locale === "zh" ? "PDF 增强解析引擎（可选）" : "Enhanced PDF Parser (Optional)"}</span>
+                  </div>
+                  {pdfCfg && (
+                    <span className="font-mono text-[10.5px] text-ink-muted">
+                      {locale === "zh"
+                        ? `本地渲染器：${pdfCfg.pdf_renderer}`
+                        : `Renderer: ${pdfCfg.pdf_renderer}`}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-[11.5px] leading-relaxed text-ink-muted">
+                  {locale === "zh"
+                    ? "默认纯 Go 零依赖解析；遇到双栏学术论文、复杂公式、插图或扫描件 PDF，可挂载 MinerU / Docling 服务或视觉大模型（VLM），并在阅读抽屉「··· → 重新解析」中一键重跑。"
+                    : "Defaults to zero-dep Go extraction. For academic PDFs, formulas, diagrams, or scans, attach MinerU/Docling HTTP or a Vision LLM and re-parse from the reader drawer."}
+                </p>
+
+                <div className="recessed-track mt-3 inline-flex rounded-[9px] p-[2px] text-[11.5px]">
+                  {(
+                    [
+                      { id: "builtin", zh: "内置纯 Go", en: "Built-in Go" },
+                      { id: "mineru", zh: "MinerU / Docling", en: "MinerU / Docling" },
+                      { id: "vlm", zh: "视觉模型 VLM", en: "Vision LLM" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setPdfMode(opt.id);
+                        setPdfTestRes(null);
+                      }}
+                      className={[
+                        "rounded-[7px] px-2.5 py-1 font-medium transition",
+                        pdfMode === opt.id
+                          ? "mode-tab-active"
+                          : "text-ink-secondary hover:text-ink",
+                      ].join(" ")}
+                    >
+                      {locale === "zh" ? opt.zh : opt.en}
+                    </button>
+                  ))}
+                </div>
+
+                {pdfMode === "mineru" && (
+                  <div className="mt-3 space-y-2.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setPdfEndpoint("http://127.0.0.1:8000/file_parse")}
+                        className="rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary hover:text-accent dark:bg-[#252529] dark:text-[#D4D4D8]"
+                      >
+                        MinerU (8000)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPdfEndpoint("http://127.0.0.1:5001/v1/convert/file")}
+                        className="rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary hover:text-accent dark:bg-[#252529] dark:text-[#D4D4D8]"
+                      >
+                        Docling-Serve (5001)
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={pdfEndpoint}
+                      onChange={(e) => setPdfEndpoint(e.target.value)}
+                      placeholder="http://127.0.0.1:8000/file_parse"
+                      className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent dark:bg-[#1C1C20]"
+                    />
+                    <input
+                      type="password"
+                      value={pdfApiKey}
+                      onChange={(e) => setPdfApiKey(e.target.value)}
+                      placeholder={
+                        pdfCfg?.has_api_key
+                          ? locale === "zh"
+                            ? "API Key（已加密保存，留空保持不变）"
+                            : "API Key (saved, leave blank to keep)"
+                          : locale === "zh"
+                            ? "可选 API Key / Bearer Token"
+                            : "Optional API Key / Bearer Token"
+                      }
+                      className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent dark:bg-[#1C1C20]"
+                    />
+                  </div>
+                )}
+
+                {pdfMode === "vlm" && (
+                  <div className="mt-3 space-y-2.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPdfEndpoint("https://api.siliconflow.cn/v1");
+                          setPdfModelName("Qwen/Qwen2.5-VL-72B-Instruct");
+                        }}
+                        className="rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary hover:text-accent dark:bg-[#252529] dark:text-[#D4D4D8]"
+                      >
+                        SiliconFlow Qwen2.5-VL
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPdfEndpoint("https://api.openai.com/v1");
+                          setPdfModelName("gpt-4o-mini");
+                        }}
+                        className="rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary hover:text-accent dark:bg-[#252529] dark:text-[#D4D4D8]"
+                      >
+                        OpenAI gpt-4o-mini
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPdfEndpoint("http://127.0.0.1:11434/v1");
+                          setPdfModelName("qwen2.5vl:7b");
+                        }}
+                        className="rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary hover:text-accent dark:bg-[#252529] dark:text-[#D4D4D8]"
+                      >
+                        Ollama qwen2.5vl
+                      </button>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        value={pdfEndpoint}
+                        onChange={(e) => setPdfEndpoint(e.target.value)}
+                        placeholder="https://api.openai.com/v1"
+                        className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent dark:bg-[#1C1C20]"
+                      />
+                      <input
+                        type="text"
+                        value={pdfModelName}
+                        onChange={(e) => setPdfModelName(e.target.value)}
+                        placeholder="gpt-4o-mini / Qwen2.5-VL"
+                        className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent dark:bg-[#1C1C20]"
+                      />
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-[1fr_110px]">
+                      <input
+                        type="password"
+                        value={pdfApiKey}
+                        onChange={(e) => setPdfApiKey(e.target.value)}
+                        placeholder={
+                          pdfCfg?.has_api_key
+                            ? locale === "zh"
+                              ? "API Key（已加密保存，留空保持不变）"
+                              : "API Key (saved, leave blank to keep)"
+                            : "sk-..."
+                        }
+                        className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent dark:bg-[#1C1C20]"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        max={40}
+                        value={pdfMaxPages}
+                        onChange={(e) => setPdfMaxPages(Math.max(1, Math.min(40, Number(e.target.value) || 12)))}
+                        title={locale === "zh" ? "单篇最大视觉解析页数" : "Max pages per PDF"}
+                        className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent dark:bg-[#1C1C20]"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {pdfTestRes && (
+                  <div
+                    className={[
+                      "mt-2.5 rounded-xl border px-3 py-1.5 text-xs",
+                      pdfTestRes.ok
+                        ? "border-aligned-border bg-aligned-soft text-aligned"
+                        : "border-conflict-border bg-conflict-soft text-conflict",
+                    ].join(" ")}
+                  >
+                    {pdfTestRes.message}
+                    {pdfTestRes.latency_ms > 0 ? ` (${pdfTestRes.latency_ms}ms)` : ""}
+                  </div>
+                )}
+
+                <div className="mt-3 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={pdfTesting}
+                    onClick={() => void handleTestPDFParser()}
+                    className="inline-flex items-center gap-1 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink disabled:opacity-50 dark:bg-[#252529] dark:text-[#D4D4D8]"
+                  >
+                    {pdfTesting ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <PlugZap className="h-3 w-3 text-accent" />
+                    )}
+                    <span>{t.testBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pdfSaving}
+                    onClick={() => void handleSavePDFParser()}
+                    className="rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:opacity-50"
+                  >
+                    {pdfSaving ? t.saving : t.save}
+                  </button>
+                </div>
               </div>
 
               {/* Optional Access Token */}

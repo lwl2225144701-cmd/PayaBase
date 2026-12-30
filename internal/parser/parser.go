@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -15,13 +16,28 @@ var (
 	ErrEmptyContent    = errors.New("未能从文档中提取到有效文本内容")
 )
 
-// ParsedDocument holds the normalized Markdown text, outline, and natural sections.
+// ExtractedAsset holds a binary image/media asset extracted from a document (e.g. DOCX).
+type ExtractedAsset struct {
+	Filename string
+	MIMEType string
+	Data     []byte
+}
+
+// ParseOptions configures optional parsing behaviors such as asset URL prefixing and PDF parser mode.
+type ParseOptions struct {
+	Context        context.Context
+	AssetURLPrefix string
+	PDFParser      PDFParserConfig
+}
+
+// ParsedDocument holds the normalized Markdown text, outline, natural sections, and extracted assets.
 type ParsedDocument struct {
 	FileType  string
 	ContentMD string
 	CharCount int
 	Outline   []db.OutlineItem
 	Sections  []db.DocSection
+	Assets    []ExtractedAsset
 }
 
 // SupportedExt validates and normalizes a file extension (without leading dot).
@@ -43,26 +59,32 @@ func SupportedExt(filename string) (string, bool) {
 
 // Parse extracts normalized Markdown/text and builds natural structural sections.
 func Parse(filename string, data []byte) (*ParsedDocument, error) {
+	return ParseWithOptions(filename, data, ParseOptions{})
+}
+
+// ParseWithOptions extracts normalized Markdown/text, embedded media assets, and structural sections.
+func ParseWithOptions(filename string, data []byte, opts ParseOptions) (*ParsedDocument, error) {
 	ext, ok := SupportedExt(filename)
 	if !ok {
 		return nil, fmt.Errorf("%w: .%s", ErrUnsupportedType, ext)
 	}
 
 	var mdText string
+	var assets []ExtractedAsset
 	var err error
 
 	switch ext {
 	case "md":
-		mdText = normalizeText(string(data))
+		mdText = normalizeHTMLImages(normalizeText(string(data)))
 	case "txt":
 		mdText = normalizeText(string(data))
 	case "docx":
-		mdText, err = extractDocxMarkdown(data)
+		mdText, assets, err = extractDocxMarkdown(data, opts.AssetURLPrefix)
 		if err != nil {
 			return nil, err
 		}
 	case "pdf":
-		mdText, err = extractPDFMarkdown(data)
+		mdText, assets, err = extractPDFEnhanced(opts.Context, filename, data, opts.PDFParser, opts.AssetURLPrefix)
 		if err != nil {
 			return nil, err
 		}
@@ -99,6 +121,7 @@ func Parse(filename string, data []byte) (*ParsedDocument, error) {
 		CharCount: utf8.RuneCountInString(mdText),
 		Outline:   outline,
 		Sections:  sections,
+		Assets:    assets,
 	}, nil
 }
 

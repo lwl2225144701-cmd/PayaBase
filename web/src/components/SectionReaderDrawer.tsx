@@ -8,12 +8,14 @@ import {
   Minimize2,
   MoreHorizontal,
   RefreshCw,
+  Sparkles,
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { DocumentItem } from "@/types";
 import { MarkdownView, slugifyHeading } from "./MarkdownView";
+import { useToast } from "./Toast";
 
 export interface SectionReaderTarget {
   kbId: string;
@@ -65,9 +67,11 @@ function extractTocHeadings(md: string, prefix: string): TocHeading[] {
 }
 
 export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const { toast } = useToast();
   const [doc, setDoc] = useState<DocumentItem | null>(null);
   const [loading, setLoading] = useState(false);
+  const [reparsing, setReparsing] = useState(false);
   const [error, setError] = useState("");
   const [viewMode, setViewMode] = useState<"preview" | "source">("preview");
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -151,6 +155,8 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
 
   const fullMD = doc?.content_md ?? "";
   const allLines = useMemo(() => (fullMD ? fullMD.split("\n") : []), [fullMD]);
+  const isPlainText =
+    doc?.file_type === "txt" || target?.docTitle.toLowerCase().endsWith(".txt") === true;
 
   const segments = useMemo(() => {
     if (!fullMD || !highlightRange) return null;
@@ -164,10 +170,21 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
   }, [fullMD, allLines, highlightRange]);
 
   const headingPrefix = `doc-${target?.docId?.slice(0, 8) ?? "v"}`;
-  const tocItems = useMemo(
-    () => (fullMD ? extractTocHeadings(fullMD, headingPrefix) : []),
-    [fullMD, headingPrefix]
-  );
+  const tocItems = useMemo(() => {
+    if (!fullMD) return [];
+    const mdHeadings = isPlainText ? [] : extractTocHeadings(fullMD, headingPrefix);
+    if (mdHeadings.length > 1) return mdHeadings;
+    // Fallback to parsed outline (supports TXT heuristic headings, heading-less previews, DOCX & PDF pages).
+    if (doc?.outline && doc.outline.length > 1) {
+      return doc.outline.map((item) => ({
+        id: `${headingPrefix}-sec-${item.section_no}`,
+        level: Math.max(1, Math.min(4, item.level || 1)),
+        text: item.heading,
+        line: item.start_line,
+      }));
+    }
+    return mdHeadings;
+  }, [fullMD, headingPrefix, isPlainText, doc?.outline]);
 
   useEffect(() => {
     if (loading || !highlightRange) return;
@@ -205,16 +222,41 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
     URL.revokeObjectURL(url);
   };
 
+  const handleReparse = async () => {
+    if (!target || reparsing) return;
+    setReparsing(true);
+    setError("");
+    try {
+      const res = await api.reparseDoc(target.kbId, target.docId);
+      setDoc(res.data);
+      toast(
+        locale === "zh"
+          ? `重新解析完成：${res.data.section_count} 节 · ${res.data.char_count.toLocaleString()} 字（${res.meta.latency_ms}ms）`
+          : `Re-parsed: ${res.data.section_count} sections · ${res.data.char_count.toLocaleString()} chars (${res.meta.latency_ms}ms)`,
+        "success"
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : t.loadDocFailed, "error");
+    } finally {
+      setReparsing(false);
+    }
+  };
+
   const jumpToHeading = (item: TocHeading) => {
-    if (viewMode === "source") {
-      const el = scrollRef.current?.querySelector(`[data-source-line="${item.line}"]`);
+    if (viewMode === "source" || isPlainText) {
+      const el =
+        scrollRef.current?.querySelector(`[data-source-line="${item.line}"]`) ??
+        scrollRef.current?.querySelector(`[data-text-line="${item.line}"]`);
       el?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
     const el = document.getElementById(item.id);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
     }
+    const fallbackEl = scrollRef.current?.querySelector(`[data-text-line="${item.line}"]`);
+    fallbackEl?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   return (
@@ -341,6 +383,27 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
 
                 {moreMenuOpen && (
                   <div className="animate-pop-in ceramic-card absolute right-0 top-full z-40 mt-1.5 w-48 rounded-xl p-1.5 text-[12.5px]">
+                    <button
+                      type="button"
+                      disabled={loading || reparsing}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void handleReparse();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink disabled:opacity-40 dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
+                    >
+                      <Sparkles className={`h-3.5 w-3.5 text-accent ${reparsing ? "animate-pulse" : ""}`} />
+                      <span>
+                        {reparsing
+                          ? locale === "zh"
+                            ? "重新解析中..."
+                            : "Re-parsing..."
+                          : locale === "zh"
+                            ? "按当前引擎重新解析"
+                            : "Re-parse from source"}
+                      </span>
+                    </button>
+
                     <button
                       type="button"
                       disabled={loading}
@@ -475,6 +538,53 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
                   })}
                 </div>
               </div>
+            ) : isPlainText ? (
+              /* Clean Plain-Text Reading View (preserves indentation, TOCs, and numbered headings verbatim) */
+              <article className="mx-auto max-w-[820px] px-6 py-8 md:px-12 md:py-10">
+                <div className="font-mono text-[13.5px] leading-[1.78] text-[#1E293B] dark:text-[#D4D4D8]">
+                  {allLines.map((line, i) => {
+                    const lineNo = i + 1;
+                    const inHighlight =
+                      highlightRange !== null &&
+                      lineNo >= highlightRange.start &&
+                      lineNo <= highlightRange.end;
+                    const isFirstHighlight =
+                      highlightRange !== null && lineNo === highlightRange.start;
+                    return (
+                      <div
+                        key={lineNo}
+                        ref={isFirstHighlight ? highlightRef : undefined}
+                        data-text-line={lineNo}
+                        className={[
+                          "whitespace-pre-wrap break-words",
+                          inHighlight ? "highlight-quote -mx-3 px-3" : "",
+                        ].join(" ")}
+                      >
+                        {line || "\u00A0"}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {doc && (
+                  <footer className="mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-4 text-[12px] text-ink-muted">
+                    <span className="font-mono">
+                      {t.docEndStats(
+                        doc.char_count.toLocaleString(),
+                        doc.section_count,
+                        allLines.length
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+                      className="font-medium text-ink-secondary hover:text-accent"
+                    >
+                      {t.backToTop}
+                    </button>
+                  </footer>
+                )}
+              </article>
             ) : (
               /* Continuous Editorial Full-Document Preview */
               <article className="mx-auto max-w-[800px] px-6 py-8 md:px-12 md:py-10">

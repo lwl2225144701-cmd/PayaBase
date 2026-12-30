@@ -363,6 +363,18 @@
   white-space: normal;
 }
 
+/* KaTeX math readability in both Light & Neutral Matte Charcoal Dark modes */
+.katex {
+  font-size: 1.02em;
+  color: inherit;
+}
+.katex-display {
+  margin: 0.85em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
 /* Syntax highlight tokens */
 .hljs {
   background: transparent;

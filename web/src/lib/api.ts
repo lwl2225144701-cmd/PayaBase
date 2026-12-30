@@ -13,6 +13,8 @@ import type {
   KnowledgeBase,
   ModelFormPayload,
   ModelView,
+  PDFParserSettings,
+  PDFParserSettingsPayload,
   ScopeMeta,
   SearchResponse,
   ToolTraceItem,
@@ -186,6 +188,41 @@ export const api = {
       `/api/kbs/${encodeURIComponent(kbId)}/docs/${encodeURIComponent(docId)}`,
       { method: "DELETE" }
     ),
+  reparseDoc: async (
+    kbId: string,
+    docId: string
+  ): Promise<{
+    data: DocumentItem;
+    meta: { asset_count: number; pdf_mode: string; latency_ms: number };
+  }> => {
+    const resp = await fetch(
+      `/api/kbs/${encodeURIComponent(kbId)}/docs/${encodeURIComponent(docId)}/reparse`,
+      { method: "POST", headers: authHeaders() }
+    );
+    const json = (await resp.json()) as {
+      data?: DocumentItem;
+      meta?: { asset_count: number; pdf_mode: string; latency_ms: number };
+      error?: string;
+    };
+    if (!resp.ok || !json.data) {
+      throw new APIError(resp.status, json.error || `重新解析失败 (HTTP ${resp.status})`);
+    }
+    return {
+      data: json.data,
+      meta: json.meta ?? { asset_count: 0, pdf_mode: "builtin", latency_ms: 0 },
+    };
+  },
+  getPDFParserSettings: () => request<PDFParserSettings>("/api/settings/pdf-parser"),
+  updatePDFParserSettings: (payload: PDFParserSettingsPayload) =>
+    request<PDFParserSettings>("/api/settings/pdf-parser", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  testPDFParserSettings: (payload: PDFParserSettingsPayload) =>
+    request<ConnectionTestResult>("/api/settings/pdf-parser/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   searchKB: (kbId: string, query: string, limit = 10, docId = "") =>
     request<SearchResponse>(`/api/kbs/${encodeURIComponent(kbId)}/search`, {
       method: "POST",

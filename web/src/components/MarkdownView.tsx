@@ -1,7 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import rehypeHighlight from "rehype-highlight";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import { Check, Copy } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 
@@ -56,6 +59,63 @@ function normalizeBoldMarkdown(md: string): string {
           );
         })
         .join("");
+    })
+    .join("");
+}
+
+/**
+ * Converts common safe inline HTML formatting tags (<strong>, <em>, <code>, <u>, <del>,
+ * <a>, <sup>/<sub>, <br>, <p align=...>) outside fenced/inline code blocks into standard
+ * Markdown so snippets, popovers, and imported docs never display raw HTML markup.
+ */
+function normalizeInlineHTMLCaptions(md: string): string {
+  const fenceParts = md.split(/(```[\s\S]*?```)/g);
+  return fenceParts
+    .map((part, fi) => {
+      if (fi % 2 === 1) return part;
+      const codeSpans: string[] = [];
+      let seg = part.replace(/`[^`\n]+`/g, (span) => {
+        const idx = codeSpans.length;
+        codeSpans.push(span);
+        return `\u0000PBCS${idx}\u0000`;
+      });
+      seg = seg
+        .replace(
+          /^\s*<(?:p|div)\s+align=["']?(?:center|left|right)["']?\s*>([\s\S]*?)<\/(?:p|div)>\s*$/gim,
+          (_, inner: string) => {
+            const clean = inner
+              .replace(/&nbsp;/gi, " ")
+              .replace(/\s+/g, " ")
+              .trim();
+            if (!clean) return "";
+            return clean.startsWith("![") ? clean : `**${clean}**`;
+          }
+        )
+        .replace(/^\s*<p>([\s\S]*?)<\/p>\s*$/gim, (_, inner: string) => inner.trim())
+        .replace(/^\s*<\/?div(?:\s+align=["']?(?:center|left|right)["']?)?\s*>\s*$/gim, "")
+        .replace(
+          /<a\b[^>]*\bhref=(?:"([^"]+)"|'([^']+)')[^>]*>([^<]*)<\/a>/gi,
+          (_, h1: string, h2: string, text: string) => `[${(text || h1 || h2).trim()}](${(h1 || h2).trim()})`
+        )
+        .replace(/<(?:strong|b)>([\s\S]*?)<\/(?:strong|b)>/gi, (_, inner: string) =>
+          inner.trim() ? `**${inner.trim()}**` : ""
+        )
+        .replace(/<(?:em|i)>([\s\S]*?)<\/(?:em|i)>/gi, (_, inner: string) =>
+          inner.trim() ? `*${inner.trim()}*` : ""
+        )
+        .replace(/<(?:del|s)>([\s\S]*?)<\/(?:del|s)>/gi, (_, inner: string) =>
+          inner.trim() ? `~~${inner.trim()}~~` : ""
+        )
+        .replace(/<code>([\s\S]*?)<\/code>/gi, "`$1`")
+        .replace(/<u>([\s\S]*?)<\/u>/gi, "$1")
+        .replace(/<\/?(?:sup|sub)>/gi, "")
+        .replace(/<br\s*\/?>/gi, "  \n")
+        .replace(/&nbsp;/gi, " ");
+
+      for (let i = 0; i < codeSpans.length; i++) {
+        seg = seg.split(`\u0000PBCS${i}\u0000`).join(codeSpans[i]);
+      }
+      return seg;
     })
     .join("");
 }
@@ -146,8 +206,8 @@ export function MarkdownView({
   const isPop = variant === "popover";
 
   const processed = useMemo(() => {
-    const normalized = normalizeBoldMarkdown(content);
-    return onCitationClick ? linkifyCitations(normalized) : normalized;
+    const cleaned = normalizeBoldMarkdown(normalizeInlineHTMLCaptions(content));
+    return onCitationClick ? linkifyCitations(cleaned) : cleaned;
   }, [content, onCitationClick]);
 
   const seenSlugs = new Map<string, number>();
@@ -172,8 +232,8 @@ export function MarkdownView({
       ].join(" ")}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeHighlight]}
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeHighlight, [rehypeKatex, { strict: false, throwOnError: false }]]}
         urlTransform={safeUrlTransform}
         components={{
           h1: ({ children }) => (

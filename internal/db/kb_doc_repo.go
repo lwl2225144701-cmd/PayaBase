@@ -256,6 +256,101 @@ func (s *Store) CreateDocumentWithSections(
 	return tx.Commit()
 }
 
+// UpdateDocumentContentAndSections atomically replaces a document's parsed Markdown,
+// outline, sections, and FTS5 index entries while preserving its ID and original raw file.
+func (s *Store) UpdateDocumentContentAndSections(
+	ctx context.Context,
+	doc *Document,
+	sections []DocSection,
+) error {
+	now := time.Now().UTC()
+	doc.SectionCount = len(sections)
+
+	outlineJSON, err := json.Marshal(doc.Outline)
+	if err != nil {
+		return fmt.Errorf("marshal outline: %w", err)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE documents
+		SET content_md = ?, outline_json = ?, char_count = ?, section_count = ?
+		WHERE id = ? AND kb_id = ?
+	`, doc.ContentMD, string(outlineJSON), doc.CharCount, doc.SectionCount, doc.ID, doc.KBID)
+	if err != nil {
+		return fmt.Errorf("update document: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+
+	// Deleting doc_sections automatically removes old doc_sections_fts rows via trigger.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM doc_sections WHERE doc_id = ?`, doc.ID); err != nil {
+		return fmt.Errorf("clear old sections: %w", err)
+	}
+
+	secStmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO doc_sections (
+			doc_id, kb_id, section_no, heading, level, start_line, end_line, content, char_count
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return err
+	}
+	defer secStmt.Close()
+
+	ftsStmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO doc_sections_fts (
+			rowid, section_id, doc_id, kb_id, title_tok, heading_tok, body_tok
+		) VALUES (?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return err
+	}
+	defer ftsStmt.Close()
+
+	titleTok := TokenizeForIndex(doc.Title)
+	for i := range sections {
+		sec := &sections[i]
+		sec.DocID = doc.ID
+		sec.KBID = doc.KBID
+		insRes, err := secStmt.ExecContext(
+			ctx,
+			sec.DocID, sec.KBID, sec.SectionNo, sec.Heading, sec.Level,
+			sec.StartLine, sec.EndLine, sec.Content, sec.CharCount,
+		)
+		if err != nil {
+			return fmt.Errorf("insert section %d: %w", sec.SectionNo, err)
+		}
+		secID, err := insRes.LastInsertId()
+		if err != nil {
+			return err
+		}
+		sec.ID = secID
+
+		if _, err := ftsStmt.ExecContext(
+			ctx,
+			secID, secID, doc.ID, doc.KBID,
+			titleTok,
+			TokenizeForIndex(sec.Heading),
+			TokenizeForIndex(sec.Content),
+		); err != nil {
+			return fmt.Errorf("index fts section %d: %w", sec.SectionNo, err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE knowledge_bases SET updated_at = ? WHERE id = ?`, now, doc.KBID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
 // ListDocuments returns lightweight metadata + outline for all documents in a KB.
 func (s *Store) ListDocuments(ctx context.Context, kbID, q string) ([]Document, error) {
 	var b strings.Builder
