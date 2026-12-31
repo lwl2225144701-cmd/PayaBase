@@ -11,20 +11,14 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/ledongthuc/pdf"
 )
 
 const (
@@ -42,13 +36,16 @@ const (
 // PDFParserConfig configures the adaptive/enhanced PDF parser pipeline.
 // Default Mode is "auto" (fast pure Go for clean digital PDFs, auto-escalate on scan/garble).
 type PDFParserConfig struct {
-	Mode           string `json:"mode"`            // auto (default) | builtin | mineru | vlm
-	FallbackEngine string `json:"fallback_engine"` // auto | mineru | vlm | none (used in auto mode)
-	Endpoint       string `json:"endpoint"`        // HTTP service URL (MinerU/Docling) or OpenAI-compatible Base URL (VLM)
-	APIKey         string `json:"api_key"`         // Optional Bearer token (never returned raw to frontend)
-	ModelName      string `json:"model_name"`      // VLM model name (e.g. gpt-4o-mini, Qwen/Qwen2.5-VL-72B-Instruct)
-	MaxPages       int    `json:"max_pages"`       // Safety cap for VLM page rendering (default 12)
-	TimeoutSec     int    `json:"timeout_sec"`     // HTTP timeout in seconds (default 120)
+	Mode           string `json:"mode"`                      // auto (default) | builtin | mineru | vlm
+	FallbackEngine string `json:"fallback_engine"`           // auto | mineru | vlm | none (used in auto mode)
+	Endpoint       string `json:"endpoint"`                  // HTTP service URL (MinerU/Docling) or OpenAI-compatible Base URL (VLM)
+	APIKey         string `json:"api_key"`                   // Optional Bearer token (never returned raw to frontend)
+	ModelName      string `json:"model_name"`                // VLM model name (e.g. gpt-4o-mini, Qwen/Qwen2.5-VL-72B-Instruct)
+	VisionBaseURL  string `json:"vision_base_url,omitempty"` // Optional vision model Base URL for enriching extracted PDF images/diagrams
+	VisionModel    string `json:"vision_model,omitempty"`    // Optional vision model name for image semantic captions
+	VisionAPIKey   string `json:"vision_api_key,omitempty"`  // Optional vision API key (falls back to APIKey if empty)
+	MaxPages       int    `json:"max_pages"`                 // Safety cap for VLM page rendering (default 12)
+	TimeoutSec     int    `json:"timeout_sec"`               // HTTP timeout in seconds (default 120)
 }
 
 // PDFQualityReport summarizes the fast built-in extraction health check used for adaptive routing.
@@ -84,6 +81,8 @@ func (c PDFParserConfig) Normalize() PDFParserConfig {
 	}
 	c.Endpoint = strings.TrimRight(strings.TrimSpace(c.Endpoint), "/")
 	c.ModelName = strings.TrimSpace(c.ModelName)
+	c.VisionBaseURL = strings.TrimRight(strings.TrimSpace(c.VisionBaseURL), "/")
+	c.VisionModel = strings.TrimSpace(c.VisionModel)
 	if c.MaxPages <= 0 {
 		c.MaxPages = 12
 	}
@@ -99,26 +98,17 @@ func (c PDFParserConfig) Normalize() PDFParserConfig {
 	return c
 }
 
-// DetectPDFRenderer reports which local PDF-to-PNG renderer is available for VLM mode.
+// DetectPDFRenderer reports the built-in cross-platform PDF-to-PNG renderer.
+// With embedded WASM PDFium (wazero), rendering works out-of-the-box on Windows, macOS, and Linux.
 func DetectPDFRenderer() string {
-	if _, err := exec.LookPath("pdftoppm"); err == nil {
-		return "pdftoppm"
-	}
-	if _, err := exec.LookPath("mutool"); err == nil {
-		return "mutool"
-	}
-	if runtime.GOOS == "darwin" {
-		if _, err := exec.LookPath("swift"); err == nil {
-			return "macos_pdfkit"
-		}
-	}
-	return "none"
+	return "pdfium_wasm"
 }
 
 var (
 	pdfURLStripRe    = regexp.MustCompile(`(?i)\b(?:https?://|www\.)\S+`)
 	pdfGluedRunRe    = regexp.MustCompile(`[A-Za-z]{28,}`)
 	pdfPageHeaderRe  = regexp.MustCompile(`(?m)^## 第 \d+ 页\s*$`)
+	pdfMarkdownImgRe = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
 )
 
 // AssessPDFBuiltinQuality inspects pure-Go PDF extraction results in <1ms to decide
@@ -136,7 +126,18 @@ func AssessPDFBuiltinQuality(stats pdfExtractStats) PDFQualityReport {
 		return r
 	}
 
-	body := strings.TrimSpace(pdfPageHeaderRe.ReplaceAllString(stats.Markdown, ""))
+	body := pdfPageHeaderRe.ReplaceAllString(stats.Markdown, "")
+	body = strings.TrimSpace(pdfMarkdownImgRe.ReplaceAllString(body, ""))
+	if body == "" {
+		// Include extracted diagram text when a page consists solely of labeled vector figures.
+		var figParts []string
+		for _, a := range stats.Assets {
+			if s := strings.TrimSpace(a.FallbackText); s != "" {
+				figParts = append(figParts, s)
+			}
+		}
+		body = strings.TrimSpace(strings.Join(figParts, " "))
+	}
 	if body == "" || stats.ExtractedPages == 0 {
 		r.NeedsUpgrade = true
 		r.Reason = "纯扫描图片 PDF"
@@ -237,12 +238,15 @@ func extractPDFEnhanced(
 		return md, assets, PDFModeVLM, "已按配置使用视觉模型（VLM）解析", err
 	case PDFModeBuiltin:
 		reportProgress(onProgress, 0, 0, "正在提取 PDF 文本")
-		md, err := extractPDFMarkdown(data)
-		return md, nil, PDFModeBuiltin, "使用内置纯 Go 解析", err
+		stats, err := extractPDFMarkdownWithStats(data, assetURLPrefix, onProgress)
+		if err == nil && len(stats.Assets) > 0 {
+			stats.Markdown = enrichMarkdownWithImageDescriptions(ctx, stats.Markdown, stats.Assets, cfg, onProgress)
+		}
+		return stats.Markdown, stats.Assets, PDFModeBuiltin, "使用内置纯 Go 解析", err
 	default:
 		// PDFModeAuto: fast pure Go probe first, auto-upgrade only when needed.
 		reportProgress(onProgress, 0, 0, "正在解析 PDF 文本")
-		stats, builtinErr := extractPDFMarkdownWithStats(data)
+		stats, builtinErr := extractPDFMarkdownWithStats(data, assetURLPrefix, onProgress)
 		if builtinErr != nil && !stats.DecodeFailed {
 			// Invalid/corrupt non-PDF file — fail fast without invoking external engines.
 			return "", nil, PDFModeBuiltin, "", builtinErr
@@ -250,7 +254,10 @@ func extractPDFEnhanced(
 
 		report := AssessPDFBuiltinQuality(stats)
 		if !report.NeedsUpgrade {
-			return stats.Markdown, nil, PDFModeBuiltin, "电子版文字清晰，已自动采用内置极速解析", nil
+			if len(stats.Assets) > 0 {
+				stats.Markdown = enrichMarkdownWithImageDescriptions(ctx, stats.Markdown, stats.Assets, cfg, onProgress)
+			}
+			return stats.Markdown, stats.Assets, PDFModeBuiltin, "电子版文字清晰，已自动采用内置极速解析", nil
 		}
 
 		fallbackKind := resolveAutoFallbackTarget(cfg)
@@ -261,7 +268,10 @@ func extractPDFEnhanced(
 			if strings.TrimSpace(stats.Markdown) == "" {
 				return "", nil, PDFModeBuiltin, "", nil
 			}
-			return stats.Markdown, nil, PDFModeBuiltin, fmt.Sprintf("检测到%s（未配置增强兜底，已保留内置解析结果）", report.Reason), nil
+			if len(stats.Assets) > 0 {
+				stats.Markdown = enrichMarkdownWithImageDescriptions(ctx, stats.Markdown, stats.Assets, cfg, onProgress)
+			}
+			return stats.Markdown, stats.Assets, PDFModeBuiltin, fmt.Sprintf("检测到%s（未配置增强兜底，已保留内置解析结果）", report.Reason), nil
 		}
 
 		var (
@@ -284,7 +294,10 @@ func extractPDFEnhanced(
 
 		// Graceful degradation: if built-in already extracted readable text, keep it instead of failing upload.
 		if strings.TrimSpace(stats.Markdown) != "" {
-			return stats.Markdown, nil, PDFModeBuiltin, fmt.Sprintf("检测到%s，但 %s 暂不可用，已自动回退内置解析", report.Reason, label), nil
+			if len(stats.Assets) > 0 {
+				stats.Markdown = enrichMarkdownWithImageDescriptions(ctx, stats.Markdown, stats.Assets, cfg, onProgress)
+			}
+			return stats.Markdown, stats.Assets, PDFModeBuiltin, fmt.Sprintf("检测到%s，但 %s 暂不可用，已自动回退内置解析", report.Reason, label), nil
 		}
 		if enhErr != nil {
 			return "", nil, fallbackKind, "", fmt.Errorf("检测到%s，自动调用 %s 失败: %w", report.Reason, label, enhErr)
@@ -577,6 +590,267 @@ const vlmPageSystemPrompt = `你是一个高精度文档版面解析引擎。请
 4. 忽略页眉页脚装饰线；直接输出 Markdown 正文，不要加多余解释或外层代码块围栏。`
 
 const vlmMaxConcurrency = 3
+const vlmMaxEnrichImages = 12
+
+const vlmImageCaptionPrompt = `用简洁客观的中文描述这张图片/架构图/图表的核心内容：1）图表主题与类型；2）所有关键模块、层级、数据与箭头流向关系；不要编造图中不存在的信息，控制在 180 字以内。`
+
+var errVisionModelUnsupported = errors.New("vision unsupported by model")
+
+// enrichMarkdownWithImageDescriptions calls the configured vision model concurrently (max 3,
+// capped at the first 12 valid images) to generate objective Chinese semantic captions and
+// appends `> **图示解析**：...` directly below each corresponding Markdown image line so
+// diagrams become searchable in FTS5 and readable by text-only LLMs.
+// Any failure or timeout silently skips that image without failing document parsing.
+func enrichMarkdownWithImageDescriptions(
+	ctx context.Context,
+	md string,
+	assets []ExtractedAsset,
+	cfg PDFParserConfig,
+	onProgress func(done, total int, stage string),
+) string {
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.VisionBaseURL), "/")
+	model := strings.TrimSpace(cfg.VisionModel)
+	if len(assets) == 0 || strings.TrimSpace(md) == "" {
+		return md
+	}
+	if baseURL == "" || model == "" {
+		// No vision model configured: still append vector-figure fallback text so FTS5 indexes diagram labels.
+		return appendFallbackImageTexts(md, assets, nil)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	targets := make([]ExtractedAsset, 0, min(len(assets), vlmMaxEnrichImages))
+	for _, a := range assets {
+		if a.Filename == "" || len(a.Data) == 0 {
+			continue
+		}
+		if !strings.HasPrefix(strings.ToLower(a.MIMEType), "image/") {
+			continue
+		}
+		targets = append(targets, a)
+		if len(targets) >= vlmMaxEnrichImages {
+			break
+		}
+	}
+	if len(targets) == 0 {
+		return md
+	}
+
+	visionCfg := cfg
+	visionCfg.Endpoint = baseURL
+	visionCfg.ModelName = model
+	if strings.TrimSpace(cfg.VisionAPIKey) != "" {
+		visionCfg.APIKey = cfg.VisionAPIKey
+	}
+	if visionCfg.TimeoutSec <= 0 || visionCfg.TimeoutSec > 45 {
+		visionCfg.TimeoutSec = 45
+	}
+
+	total := len(targets)
+	reportProgress(onProgress, 0, total, fmt.Sprintf("正在理解第 0/%d 张图示", total))
+
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		mu           sync.Mutex
+		descriptions = make(map[string]string, total)
+		completed    atomic.Int32
+		wg           sync.WaitGroup
+	)
+	sem := make(chan struct{}, vlmMaxConcurrency)
+
+	for idx, asset := range targets {
+		wg.Add(1)
+		go func(i int, a ExtractedAsset) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-workCtx.Done():
+				return
+			}
+			if workCtx.Err() != nil {
+				return
+			}
+
+			desc, err := callVisionModelForImageCaption(workCtx, a, i+1, visionCfg)
+			done := int(completed.Add(1))
+			if err != nil {
+				if errors.Is(err, errVisionModelUnsupported) {
+					// Short-circuit remaining calls cleanly when the configured model is text-only.
+					cancel()
+					return
+				}
+				reportProgress(onProgress, done, total, fmt.Sprintf("正在理解第 %d/%d 张图示", done, total))
+				return
+			}
+			cleaned := cleanImageCaptionText(desc)
+			if cleaned != "" {
+				mu.Lock()
+				descriptions[a.Filename] = cleaned
+				mu.Unlock()
+			}
+			reportProgress(onProgress, done, total, fmt.Sprintf("正在理解第 %d/%d 张图示", done, total))
+		}(idx, asset)
+	}
+	wg.Wait()
+
+	return appendFallbackImageTexts(md, assets, descriptions)
+}
+
+// appendFallbackImageTexts injects VLM captions (`> **图示解析**：...`) where available,
+// and falls back to `> **图内文字**：...` for cropped vector figures that have FallbackText
+// whenever VLM is unconfigured or did not return a caption for that image.
+func appendFallbackImageTexts(md string, assets []ExtractedAsset, vlmDescriptions map[string]string) string {
+	if strings.TrimSpace(md) == "" || (len(vlmDescriptions) == 0 && len(assets) == 0) {
+		return md
+	}
+
+	annotations := make(map[string]string, len(assets))
+	for _, a := range assets {
+		if a.Filename == "" {
+			continue
+		}
+		if desc := strings.TrimSpace(vlmDescriptions[a.Filename]); desc != "" {
+			annotations[a.Filename] = "> **图示解析**：" + desc
+		} else if fb := strings.TrimSpace(a.FallbackText); fb != "" {
+			annotations[a.Filename] = "> **图内文字**：" + fb
+		}
+	}
+	// Also include any VLM descriptions keyed by filename even if assets order differed.
+	for fname, desc := range vlmDescriptions {
+		if fname != "" && strings.TrimSpace(desc) != "" {
+			annotations[fname] = "> **图示解析**：" + strings.TrimSpace(desc)
+		}
+	}
+	if len(annotations) == 0 {
+		return md
+	}
+
+	lines := strings.Split(md, "\n")
+	out := make([]string, 0, len(lines)+len(annotations))
+	for _, line := range lines {
+		out = append(out, line)
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "![") {
+			continue
+		}
+		for fname, note := range annotations {
+			if strings.HasSuffix(trimmed, "/"+fname+")") || strings.HasSuffix(trimmed, "("+fname+")") {
+				out = append(out, note)
+				break
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func callVisionModelForImageCaption(
+	ctx context.Context,
+	asset ExtractedAsset,
+	seq int,
+	cfg PDFParserConfig,
+) (string, error) {
+	endpoint := cfg.Endpoint
+	if !strings.HasSuffix(endpoint, "/chat/completions") {
+		endpoint = strings.TrimRight(endpoint, "/") + "/chat/completions"
+	}
+
+	mime := asset.MIMEType
+	if mime == "" {
+		mime = "image/png"
+	}
+	dataURI := fmt.Sprintf("data:%s;base64,%s", mime, base64.StdEncoding.EncodeToString(asset.Data))
+	reqPayload := map[string]any{
+		"model":       cfg.ModelName,
+		"temperature": 0.1,
+		"messages": []map[string]any{
+			{
+				"role": "user",
+				"content": []map[string]any{
+					{
+						"type": "text",
+						"text": vlmImageCaptionPrompt,
+					},
+					{
+						"type": "image_url",
+						"image_url": map[string]string{
+							"url": dataURI,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	rawBody, err := json.Marshal(reqPayload)
+	if err != nil {
+		return "", err
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSec)*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "PayaBase/2.0")
+	if cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	}
+	if isOpenCodeEndpoint(endpoint) {
+		req.Header.Set("x-opencode-session", fmt.Sprintf("ses_img_%d_%d", time.Now().UnixNano(), seq))
+	}
+
+	client := newPDFHTTPClient(endpoint, time.Duration(cfg.TimeoutSec)*time.Second)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg := strings.TrimSpace(string(respBytes))
+		if isVisionUnsupportedResponse(resp.StatusCode, msg) {
+			return "", errVisionModelUnsupported
+		}
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBytes, &parsed); err != nil || len(parsed.Choices) == 0 {
+		return "", errors.New("invalid vision caption response")
+	}
+	return extractVLMMessageText(parsed.Choices[0].Message.Content), nil
+}
+
+func cleanImageCaptionText(raw string) string {
+	s := strings.TrimSpace(stripOuterMarkdownFence(raw))
+	if s == "" {
+		return ""
+	}
+	s = strings.TrimLeft(s, "> ")
+	for _, prefix := range []string{"**图示解析**：", "**图示解析**:", "图示解析：", "图示解析:"} {
+		s = strings.TrimPrefix(s, prefix)
+	}
+	parts := strings.Fields(strings.ReplaceAll(s, "\r", "\n"))
+	return strings.TrimSpace(strings.Join(parts, " "))
+}
 
 func parsePDFViaVLM(
 	ctx context.Context,
@@ -802,135 +1076,14 @@ func stripOuterMarkdownFence(s string) string {
 	return t
 }
 
-// renderPDFPagesToPNG converts up to maxPages of a PDF into PNG byte slices using
-// pdftoppm, mutool, or macOS built-in PDFKit (via swift) with zero external install on macOS.
+// renderPDFPagesToPNG converts up to maxPages of a PDF into white-background PNG byte slices
+// at 150 DPI using embedded WASM PDFium (zero external CLI dependencies across OSes).
 func renderPDFPagesToPNG(ctx context.Context, data []byte, maxPages int) ([][]byte, int, error) {
-	renderer := DetectPDFRenderer()
-	if renderer == "none" {
-		return nil, 0, errors.New("未找到本地 PDF 渲染工具（需 pdftoppm / mutool，或在 macOS 下使用内置 Swift PDFKit）")
-	}
-
-	tmpDir, err := os.MkdirTemp("", "payabase-pdf-render-*")
-	if err != nil {
-		return nil, 0, err
-	}
-	defer os.RemoveAll(tmpDir)
-
-	pdfPath := filepath.Join(tmpDir, "input.pdf")
-	if err := os.WriteFile(pdfPath, data, 0o600); err != nil {
-		return nil, 0, err
-	}
-	outDir := filepath.Join(tmpDir, "pages")
-	if err := os.MkdirAll(outDir, 0o700); err != nil {
-		return nil, 0, err
-	}
-
-	// Probe true total page count upfront via pure Go PDF reader so pdftoppm / mutool on Linux/Docker
-	// never silently drop pages beyond maxPages without emitting the truncation notice.
-	totalPages := probePDFPageCount(data)
-	renderCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-
-	switch renderer {
-	case "pdftoppm":
-		prefix := filepath.Join(outDir, "page")
-		cmd := exec.CommandContext(renderCtx, "pdftoppm", "-png", "-r", "150", "-f", "1", "-l", strconv.Itoa(maxPages), pdfPath, prefix)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return nil, 0, fmt.Errorf("pdftoppm 渲染失败: %v (%s)", err, strings.TrimSpace(string(out)))
-		}
-	case "mutool":
-		pattern := filepath.Join(outDir, "page-%04d.png")
-		pageRange := fmt.Sprintf("1-%d", maxPages)
-		cmd := exec.CommandContext(renderCtx, "mutool", "draw", "-r", "150", "-o", pattern, pdfPath, pageRange)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return nil, 0, fmt.Errorf("mutool 渲染失败: %v (%s)", err, strings.TrimSpace(string(out)))
-		}
-	case "macos_pdfkit":
-		scriptPath := filepath.Join(tmpDir, "render.swift")
-		swiftSrc := `import Foundation
-import PDFKit
-import AppKit
-
-let args = CommandLine.arguments
-guard args.count >= 4, let maxPages = Int(args[3]),
-      let doc = PDFDocument(url: URL(fileURLWithPath: args[1])) else {
-    fputs("failed to open pdf\n", stderr)
-    exit(1)
-}
-print(doc.pageCount)
-let limit = min(doc.pageCount, maxPages)
-for idx in 0..<limit {
-    guard let page = doc.page(at: idx) else { continue }
-    let bounds = page.bounds(for: .mediaBox)
-    let scale: CGFloat = 2.0
-    let size = NSSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
-    let img = NSImage(size: size)
-    img.lockFocus()
-    NSColor.white.setFill()
-    NSRect(origin: .zero, size: size).fill()
-    if let ctx = NSGraphicsContext.current?.cgContext {
-        ctx.scaleBy(x: scale, y: scale)
-        page.draw(with: .mediaBox, to: ctx)
-    }
-    img.unlockFocus()
-    guard let tiff = img.tiffRepresentation,
-          let rep = NSBitmapImageRep(data: tiff),
-          let png = rep.representation(using: .png, properties: [:]) else { continue }
-    let outName = String(format: "page-%04d.png", idx + 1)
-    try png.write(to: URL(fileURLWithPath: args[2]).appendingPathComponent(outName))
-}
-`
-		if err := os.WriteFile(scriptPath, []byte(swiftSrc), 0o600); err != nil {
-			return nil, 0, err
-		}
-		cmd := exec.CommandContext(renderCtx, "swift", scriptPath, pdfPath, outDir, strconv.Itoa(maxPages))
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return nil, 0, fmt.Errorf("macOS PDFKit 渲染失败: %v (%s)", err, strings.TrimSpace(string(out)))
-		}
-		firstLine := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
-		if n, convErr := strconv.Atoi(firstLine); convErr == nil && n > 0 {
-			totalPages = n
-		}
-	}
-
-	entries, err := os.ReadDir(outDir)
-	if err != nil {
-		return nil, 0, err
-	}
-	var names []string
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".png") {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
-
-	pages := make([][]byte, 0, len(names))
-	for _, name := range names {
-		b, err := os.ReadFile(filepath.Join(outDir, name))
-		if err != nil {
-			return nil, 0, err
-		}
-		pages = append(pages, b)
-	}
-	if totalPages < len(pages) {
-		totalPages = len(pages)
-	}
-	return pages, totalPages, nil
+	return renderPDFPagesWithPDFium(ctx, data, maxPages)
 }
 
-func probePDFPageCount(data []byte) (n int) {
-	defer func() {
-		if recover() != nil {
-			n = 0
-		}
-	}()
-	r, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return 0
-	}
-	return r.NumPage()
+func probePDFPageCount(data []byte) int {
+	return probePDFPageCountWithPDFium(data)
 }
 
 func isOpenCodeEndpoint(rawURL string) bool {

@@ -106,10 +106,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PUT /api/kbs/{kb_id}", s.handleUpdateKB)
 	s.mux.HandleFunc("DELETE /api/kbs/{kb_id}", s.handleDeleteKB)
 
-	// Documents (instant synchronous parse + FTS5 index)
+	// Documents (sync parse for md/txt/docx, async queue for pdf)
 	s.mux.HandleFunc("GET /api/kbs/{kb_id}/docs", s.handleListDocs)
 	s.mux.HandleFunc("POST /api/kbs/{kb_id}/docs", s.handleUploadDoc)
 	s.mux.HandleFunc("GET /api/kbs/{kb_id}/docs/{doc_id}", s.handleGetDoc)
+	s.mux.HandleFunc("GET /api/kbs/{kb_id}/docs/{doc_id}/raw", s.handleGetDocRaw)
 	s.mux.HandleFunc("GET /api/kbs/{kb_id}/docs/{doc_id}/sections", s.handleGetDocSections)
 	s.mux.HandleFunc("GET /api/kbs/{kb_id}/docs/{doc_id}/assets/{filename}", s.handleGetDocAsset)
 	s.mux.HandleFunc("POST /api/kbs/{kb_id}/docs/{doc_id}/reparse", s.handleReparseDoc)

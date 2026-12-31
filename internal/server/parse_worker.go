@@ -280,14 +280,21 @@ func (w *ParseWorker) runJob(workerID int, job ParseJob) {
 	assetPrefix := fmt.Sprintf("/api/kbs/%s/docs/%s/assets", job.KBID, job.DocID)
 	pdfCfg, _, _ := w.srv.resolveEffectivePDFParserConfig(jobCtx)
 
-	// Guard progress monotonicity across concurrent VLM page goroutines.
+	// Guard progress monotonicity within each phase while allowing smooth phase transitions
+	// (e.g. "正在解析第 15/15 页" -> "正在理解第 1/7 张图示" -> "正在写入索引").
 	var progMu sync.Mutex
+	lastPhase := ""
 	maxDone := -1
 	onProgress := func(done, total int, stage string) {
 		if jobCtx.Err() != nil || strings.TrimSpace(stage) == "" {
 			return
 		}
+		phase := progressStagePhase(stage)
 		progMu.Lock()
+		if phase != lastPhase {
+			lastPhase = phase
+			maxDone = -1
+		}
 		if total > 0 {
 			if done < maxDone {
 				progMu.Unlock()
@@ -371,25 +378,10 @@ func (w *ParseWorker) runJob(workerID int, job ParseJob) {
 		doc.ParseEngine = parser.PDFModeBuiltin
 	}
 
-	if err := w.srv.store.UpdateDocumentContentAndSections(context.Background(), doc, parsed.Sections); err != nil {
-		if tmpAssetsDir != "" {
-			_ = os.RemoveAll(tmpAssetsDir)
-		}
-		if errors.Is(err, db.ErrNotFound) {
-			// Document was deleted concurrently right before commit -> ensure zero asset residue.
-			w.cleanupIfDeleted(job.KBID, job.DocID, tmpAssetsDir)
-			return
-		}
-		w.srv.logger.Error("commit async parsed document failed", "doc_id", job.DocID, "err", err)
-		_ = w.srv.store.UpdateDocumentParseState(
-			context.Background(),
-			job.KBID, job.DocID,
-			db.ParseStatusFailed, "", "文档索引入库失败，请重试", "",
-		)
-		return
-	}
+	_ = w.srv.store.UpdateDocumentParseState(jobCtx, job.KBID, job.DocID, db.ParseStatusParsing, "正在写入索引", "", "")
 
-	// Atomically swap new assets directory into place only after DB commit succeeded.
+	// Swap staged assets into place before committing parse_status='ready' (with rollback
+	// on DB failure) so frontend polling never observes 'ready' while old PNGs are still on disk.
 	backupDir := filepath.Join(kbDir, fmt.Sprintf("%s_assets_old_%s", job.DocID, uuid.NewString()[:8]))
 	hadOld := false
 	if _, statErr := os.Stat(assetsDir); statErr == nil {
@@ -404,16 +396,40 @@ func (w *ParseWorker) runJob(workerID int, job ParseJob) {
 			}
 			_ = os.RemoveAll(tmpAssetsDir)
 			w.srv.logger.Error("swap async parsed assets dir failed", "doc_id", job.DocID, "err", err)
-		} else if hadOld {
-			_ = os.RemoveAll(backupDir)
+			_ = w.srv.store.UpdateDocumentParseState(
+				context.Background(),
+				job.KBID, job.DocID,
+				db.ParseStatusFailed, "", "替换文档插图目录失败，请重试", "",
+			)
+			return
 		}
-	} else if hadOld {
+	}
+
+	if err := w.srv.store.UpdateDocumentContentAndSections(context.Background(), doc, parsed.Sections); err != nil {
+		_ = os.RemoveAll(assetsDir)
+		if hadOld {
+			_ = os.Rename(backupDir, assetsDir)
+		}
+		if errors.Is(err, db.ErrNotFound) {
+			// Document was deleted concurrently right before commit -> ensure zero asset residue.
+			w.cleanupIfDeleted(job.KBID, job.DocID, "")
+			return
+		}
+		w.srv.logger.Error("commit async parsed document failed", "doc_id", job.DocID, "err", err)
+		_ = w.srv.store.UpdateDocumentParseState(
+			context.Background(),
+			job.KBID, job.DocID,
+			db.ParseStatusFailed, "", "文档索引入库失败，请重试", "",
+		)
+		return
+	}
+	if hadOld {
 		_ = os.RemoveAll(backupDir)
 	}
 
-	// Final safety check in case delete raced between commit and directory rename.
+	// Final safety check in case delete raced between commit and cleanup.
 	if _, checkErr := w.srv.store.GetDocument(context.Background(), job.KBID, job.DocID, false); errors.Is(checkErr, db.ErrNotFound) {
-		w.cleanupIfDeleted(job.KBID, job.DocID, tmpAssetsDir)
+		w.cleanupIfDeleted(job.KBID, job.DocID, "")
 	}
 }
 
@@ -437,4 +453,21 @@ func formatFriendlyParseError(err error) string {
 		return msg
 	}
 	return "文档解析失败: " + msg
+}
+
+func progressStagePhase(stage string) string {
+	switch {
+	case strings.Contains(stage, "视觉解析"):
+		return "vlm_pages"
+	case strings.Contains(stage, "理解第"):
+		return "caption_images"
+	case strings.Contains(stage, "解析第"):
+		return "parse_pages"
+	case strings.Contains(stage, "写入索引"):
+		return "index"
+	case strings.Contains(stage, "读取文件"):
+		return "read"
+	default:
+		return strings.TrimSpace(stage)
+	}
 }

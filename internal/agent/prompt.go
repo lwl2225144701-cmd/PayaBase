@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"strings"
 	"text/template"
 
@@ -129,20 +130,57 @@ func BuildFastPathContent(sections []db.FastPathSection, registry *CitationRegis
 	return strings.Join(blocks, "\n\n---\n\n")
 }
 
+var reSyntheticPDFPageHeading = regexp.MustCompile(`^第\s*\d+\s*页$`)
+
 func topLevelHeadings(outline []db.OutlineItem, maxCount int) []string {
 	if len(outline) == 0 {
 		return nil
 	}
-	var out []string
-	seen := make(map[string]struct{})
-	for _, item := range outline {
-		h := strings.TrimSpace(item.Heading)
+
+	extractSemanticTop := func(raw string) string {
+		h := strings.TrimSpace(raw)
 		if h == "" || h == "正文" {
-			continue
+			return ""
 		}
 		// Keep top-level segment before " > " to stay concise.
-		if top, _, ok := strings.Cut(h, " > "); ok {
-			h = strings.TrimSpace(top)
+		// For legacy un-reparsed PDFs ("第 N 页 > 实际标题"), skip the synthetic page prefix.
+		if top, rest, ok := strings.Cut(h, " > "); ok {
+			top = strings.TrimSpace(top)
+			if reSyntheticPDFPageHeading.MatchString(top) {
+				rest = strings.TrimSpace(rest)
+				if nextTop, _, hasMore := strings.Cut(rest, " > "); hasMore {
+					h = strings.TrimSpace(nextTop)
+				} else {
+					h = rest
+				}
+			} else {
+				h = top
+			}
+		}
+		if h == "" || h == "正文" {
+			return ""
+		}
+		return h
+	}
+
+	hasSemantic := false
+	candidates := make([]string, 0, len(outline))
+	for _, item := range outline {
+		h := extractSemanticTop(item.Heading)
+		if h == "" {
+			continue
+		}
+		if !reSyntheticPDFPageHeading.MatchString(h) {
+			hasSemantic = true
+		}
+		candidates = append(candidates, h)
+	}
+
+	var out []string
+	seen := make(map[string]struct{})
+	for _, h := range candidates {
+		if hasSemantic && reSyntheticPDFPageHeading.MatchString(h) {
+			continue
 		}
 		if _, dup := seen[h]; dup {
 			continue

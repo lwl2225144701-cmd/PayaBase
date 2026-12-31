@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"payabase/internal/config"
 	"payabase/internal/db"
@@ -348,5 +349,60 @@ func TestAdaptivePDFSettingsAndVisionDiscovery(t *testing.T) {
 	resp.Body.Close()
 	if after.Data.PDFRenderer != "none" && (!after.Data.AutoFallbackReady || !strings.Contains(after.Data.AutoFallbackSummary, "deepseek-v4.1-flash")) {
 		t.Fatalf("expected adaptive settings to auto-discover default model deepseek-v4.1-flash, got %+v", after.Data)
+	}
+}
+
+func TestGetDocRawInlinePDFPreviewAndMissing404(t *testing.T) {
+	ts, filesDir := setupTestServer(t, "")
+	client := ts.Client()
+	kbID := createKBForWorkerTest(t, client, ts.URL, "原件预览库")
+
+	pdfBytes := buildValidTestPDF("Raw inline preview test content.")
+	code, payload := uploadBytesToKB(t, client, ts.URL, kbID, "preview-me.pdf", pdfBytes)
+	if code != http.StatusAccepted {
+		t.Fatalf("expected HTTP 202 for PDF upload, got %d %v", code, payload)
+	}
+	docID := payload["data"].(map[string]any)["id"].(string)
+
+	// GET /raw should serve original PDF inline with application/pdf & security/cache headers.
+	resp, err := client.Get(ts.URL + "/api/kbs/" + kbID + "/docs/" + docID + "/raw")
+	if err != nil {
+		t.Fatalf("GET /raw failed: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected HTTP 200 from /raw, got %d: %s", resp.StatusCode, string(body))
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/pdf" {
+		t.Errorf("expected Content-Type application/pdf, got %q", ct)
+	}
+	if cd := resp.Header.Get("Content-Disposition"); cd != "inline" {
+		t.Errorf("expected Content-Disposition inline, got %q", cd)
+	}
+	if nosniff := resp.Header.Get("X-Content-Type-Options"); nosniff != "nosniff" {
+		t.Errorf("expected X-Content-Type-Options nosniff, got %q", nosniff)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "private, max-age=3600" {
+		t.Errorf("expected Cache-Control private, max-age=3600, got %q", cc)
+	}
+	if !bytes.Equal(body, pdfBytes) {
+		t.Errorf("raw PDF response bytes mismatch: got %d bytes, want %d", len(body), len(pdfBytes))
+	}
+
+	// Wait for background worker to settle before removing raw file to test 404.
+	_ = waitForDocTerminal(t, client, ts.URL, kbID, docID, 10*time.Second)
+
+	// Missing raw file on disk returns clean Chinese 404.
+	_ = os.Remove(filepath.Join(filesDir, kbID, docID+".pdf"))
+	missingResp, err := client.Get(ts.URL + "/api/kbs/" + kbID + "/docs/" + docID + "/raw")
+	if err != nil {
+		t.Fatalf("GET missing /raw failed: %v", err)
+	}
+	missingBody, _ := io.ReadAll(missingResp.Body)
+	missingResp.Body.Close()
+	if missingResp.StatusCode != http.StatusNotFound || !strings.Contains(string(missingBody), "未找到原始文档文件") {
+		t.Errorf("expected Chinese 404 for missing raw file, got HTTP %d: %s", missingResp.StatusCode, string(missingBody))
 	}
 }

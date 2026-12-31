@@ -488,24 +488,8 @@ func (s *Server) handleReparseDoc(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	existing.ContentMD = parsed.ContentMD
-	existing.Outline = parsed.Outline
-	existing.CharCount = parsed.CharCount
-	existing.SectionCount = len(parsed.Sections)
-	existing.ParseEngine = parsed.EngineUsed
-	if existing.ParseEngine == "" {
-		existing.ParseEngine = parser.PDFModeBuiltin
-	}
-	if err := s.store.UpdateDocumentContentAndSections(r.Context(), existing, parsed.Sections); err != nil {
-		if tmpAssetsDir != "" {
-			_ = os.RemoveAll(tmpAssetsDir)
-		}
-		s.logger.Error("update reparsed document failed", "doc_id", docID, "err", err)
-		writeError(w, http.StatusInternalServerError, "更新文档索引失败")
-		return
-	}
-
-	// Atomically swap new asset directory into place only after DB commit succeeded.
+	// Swap staged assets into place before committing ready state to SQLite (with rollback
+	// on DB failure) so the instant the frontend observes updated content, new assets exist.
 	backupDir := filepath.Join(kbDir, fmt.Sprintf("%s_assets_old_%s", docID, uuid.NewString()[:8]))
 	hadOld := false
 	if _, statErr := os.Stat(assetsDir); statErr == nil {
@@ -515,16 +499,34 @@ func (s *Server) handleReparseDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	if tmpAssetsDir != "" {
 		if err := os.Rename(tmpAssetsDir, assetsDir); err != nil {
-			// Roll back old assets if rename failed unexpectedly.
 			if hadOld {
 				_ = os.Rename(backupDir, assetsDir)
 			}
 			_ = os.RemoveAll(tmpAssetsDir)
 			s.logger.Error("swap reparsed assets dir failed", "doc_id", docID, "err", err)
-		} else if hadOld {
-			_ = os.RemoveAll(backupDir)
+			writeError(w, http.StatusInternalServerError, "替换文档插图目录失败")
+			return
 		}
-	} else if hadOld {
+	}
+
+	existing.ContentMD = parsed.ContentMD
+	existing.Outline = parsed.Outline
+	existing.CharCount = parsed.CharCount
+	existing.SectionCount = len(parsed.Sections)
+	existing.ParseEngine = parsed.EngineUsed
+	if existing.ParseEngine == "" {
+		existing.ParseEngine = parser.PDFModeBuiltin
+	}
+	if err := s.store.UpdateDocumentContentAndSections(r.Context(), existing, parsed.Sections); err != nil {
+		_ = os.RemoveAll(assetsDir)
+		if hadOld {
+			_ = os.Rename(backupDir, assetsDir)
+		}
+		s.logger.Error("update reparsed document failed", "doc_id", docID, "err", err)
+		writeError(w, http.StatusInternalServerError, "更新文档索引失败")
+		return
+	}
+	if hadOld {
 		_ = os.RemoveAll(backupDir)
 	}
 
@@ -554,6 +556,66 @@ func (s *Server) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeData(w, http.StatusOK, doc)
+}
+
+func (s *Server) handleGetDocRaw(w http.ResponseWriter, r *http.Request) {
+	kbID := r.PathValue("kb_id")
+	docID := r.PathValue("doc_id")
+	existing, err := s.store.GetDocument(r.Context(), kbID, docID, false)
+	if isNotFound(err) {
+		writeError(w, http.StatusNotFound, "文档不存在")
+		return
+	}
+	if err != nil {
+		s.logger.Error("get raw doc metadata failed", "doc_id", docID, "err", err)
+		writeError(w, http.StatusInternalServerError, "查询文档失败")
+		return
+	}
+	if strings.TrimSpace(existing.FilePath) == "" {
+		writeError(w, http.StatusNotFound, "未找到原始文档文件")
+		return
+	}
+
+	f, err := os.Open(existing.FilePath)
+	if errors.Is(err, os.ErrNotExist) {
+		writeError(w, http.StatusNotFound, "未找到原始文档文件")
+		return
+	}
+	if err != nil {
+		s.logger.Error("open raw doc file failed", "path", existing.FilePath, "err", err)
+		writeError(w, http.StatusInternalServerError, "读取原始文档文件失败")
+		return
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取原始文档信息失败")
+		return
+	}
+
+	contentType := "application/octet-stream"
+	disposition := "inline"
+	switch strings.ToLower(existing.FileType) {
+	case "pdf":
+		contentType = "application/pdf"
+		disposition = "inline"
+	case "md":
+		contentType = "text/markdown; charset=utf-8"
+		disposition = "inline"
+	case "txt":
+		contentType = "text/plain; charset=utf-8"
+		disposition = "inline"
+	case "docx":
+		contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+		disposition = "attachment"
+	}
+
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", disposition)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, filepath.Base(existing.FilePath), info.ModTime(), f)
 }
 
 func (s *Server) handleGetDocSections(w http.ResponseWriter, r *http.Request) {
@@ -640,14 +702,21 @@ func (s *Server) handleGetDocAsset(w http.ResponseWriter, r *http.Request) {
 	case ".svg":
 		contentType = "image/svg+xml"
 	}
+	sum := sha256.Sum256(data)
+	etag := fmt.Sprintf("\"%x\"", sum[:12])
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if ext == ".svg" {
 		// Prevent stored XSS if an uploaded SVG contains inline <script> and is opened directly.
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	} else {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'")
+	}
+	if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)

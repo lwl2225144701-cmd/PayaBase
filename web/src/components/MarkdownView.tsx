@@ -13,6 +13,7 @@ interface MarkdownViewProps {
   className?: string;
   variant?: "chat" | "document" | "popover";
   headingPrefix?: string;
+  assetVersion?: string | number;
   activeCitationId?: string;
   citationScopeId?: string;
   onCitationClick?: (marker: string, anchorEl: HTMLElement, instanceId: string) => void;
@@ -197,6 +198,7 @@ export function MarkdownView({
   className,
   variant = "chat",
   headingPrefix,
+  assetVersion,
   activeCitationId,
   citationScopeId = "md",
   onCitationClick,
@@ -224,7 +226,7 @@ export function MarkdownView({
       className={[
         "min-w-0 break-words [overflow-wrap:anywhere]",
         isDoc
-          ? "text-[15.5px] leading-[1.85] text-ink dark:text-[#D4D4D8]"
+          ? "text-[15.5px] leading-[1.78] text-ink dark:text-[#D4D4D8]"
           : isPop
             ? "text-[13.5px] leading-[1.75] text-ink dark:text-[#D4D4D8]"
             : "text-[14.5px] leading-[1.78] text-[#1E293B] dark:text-[#D4D4D8]",
@@ -250,20 +252,40 @@ export function MarkdownView({
               {children}
             </h1>
           ),
-          h2: ({ children }) => (
-            <h2
-              id={makeHeadingId(children)}
-              className={
-                isDoc
-                  ? "mb-3.5 mt-9 scroll-mt-6 text-[20px] font-bold leading-snug tracking-tight text-ink first:mt-0"
-                  : isPop
-                    ? "mb-1 mt-2 text-[13px] font-semibold text-ink first:mt-0"
-                    : "mb-2.5 mt-6 text-[16.5px] font-bold tracking-tight text-ink first:mt-0"
-              }
-            >
-              {children}
-            </h2>
-          ),
+          h2: ({ children }) => {
+            const id = makeHeadingId(children);
+            const headingText = getTextContent(children).trim();
+            if (isDoc && /^第\s*\d+\s*页$/.test(headingText)) {
+              return (
+                <div
+                  id={id}
+                  className="my-6 flex scroll-mt-6 select-none items-center gap-3 first:mt-0"
+                  role="separator"
+                  aria-label={headingText}
+                >
+                  <span className="h-px flex-1 bg-line/70 dark:bg-white/[0.08]" />
+                  <span className="rounded-full border border-line/80 bg-subtle/60 px-2.5 py-0.5 font-mono text-[11px] font-medium text-ink-muted dark:border-white/[0.08] dark:bg-[#1C1C20] dark:text-[#8E8E93]">
+                    {headingText}
+                  </span>
+                  <span className="h-px flex-1 bg-line/70 dark:bg-white/[0.08]" />
+                </div>
+              );
+            }
+            return (
+              <h2
+                id={id}
+                className={
+                  isDoc
+                    ? "mb-3.5 mt-9 scroll-mt-6 text-[20px] font-bold leading-snug tracking-tight text-ink first:mt-0"
+                    : isPop
+                      ? "mb-1 mt-2 text-[13px] font-semibold text-ink first:mt-0"
+                      : "mb-2.5 mt-6 text-[16.5px] font-bold tracking-tight text-ink first:mt-0"
+                }
+              >
+                {children}
+              </h2>
+            );
+          },
           h3: ({ children }) => (
             <h3
               id={makeHeadingId(children)}
@@ -292,19 +314,22 @@ export function MarkdownView({
               {children}
             </h4>
           ),
-          p: ({ children }) => (
-            <p
-              className={
-                isDoc
-                  ? "mb-4 text-ink/90 dark:text-[#D4D4D8] last:mb-0"
-                  : isPop
-                    ? "mb-1.5 text-ink-secondary dark:text-[#D4D4D8] last:mb-0"
-                    : "mb-3.5 text-ink/90 dark:text-[#D4D4D8] last:mb-0"
-              }
-            >
-              {children}
-            </p>
-          ),
+          p: ({ children }) => {
+            const shortMeta = isDoc && getTextContent(children).trim().length <= 42;
+            return (
+              <p
+                className={
+                  isDoc
+                    ? `${shortMeta ? "mb-2" : "mb-3.5"} text-ink/90 dark:text-[#D4D4D8] last:mb-0`
+                    : isPop
+                      ? "mb-1.5 text-ink-secondary dark:text-[#D4D4D8] last:mb-0"
+                      : "mb-3.5 text-ink/90 dark:text-[#D4D4D8] last:mb-0"
+                }
+              >
+                {children}
+              </p>
+            );
+          },
           strong: ({ children }) => <strong className="font-semibold text-ink">{children}</strong>,
           ul: ({ children }) => (
             <ul
@@ -457,14 +482,26 @@ export function MarkdownView({
               </a>
             );
           },
-          img: ({ src, alt }) => (
-            <img
-              src={src}
-              alt={alt ?? ""}
-              className="my-4 max-w-full rounded-xl border border-line"
-              loading="lazy"
-            />
-          ),
+          img: ({ src, alt }) => {
+            let finalSrc = src;
+            if (
+              finalSrc &&
+              assetVersion !== undefined &&
+              finalSrc.startsWith("/api/kbs/") &&
+              finalSrc.includes("/assets/")
+            ) {
+              const sep = finalSrc.includes("?") ? "&" : "?";
+              finalSrc = `${finalSrc}${sep}v=${encodeURIComponent(String(assetVersion))}`;
+            }
+            return (
+              <img
+                src={finalSrc}
+                alt={alt ?? ""}
+                className="my-4 max-w-full rounded-xl border border-line"
+                loading="lazy"
+              />
+            );
+          },
           hr: () => <hr className={isDoc ? "my-7 border-line/80" : "my-5 border-line/70"} />,
         }}
       >

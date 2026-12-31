@@ -196,6 +196,7 @@ type rawSection struct {
 	startLine int
 	endLine   int
 	lines     []string
+	hasBody   bool
 }
 
 // sectionizeMarkdown splits Markdown/plain text along ATX headings (#..######)
@@ -211,6 +212,11 @@ func sectionizeMarkdown(content string, maxRunes int) []db.DocSection {
 
 	lines := strings.Split(content, "\n")
 	hasSemanticATX, hasSyntheticPDFPages := analyzeATXHeadings(lines)
+	// When a PDF already has semantic ATX headings (e.g. promoted ### headings),
+	// keep "## 第 N 页" markers inside the current section so cross-page chapters and
+	// tables stay intact while preserving line numbers and page-number inference.
+	// Only split on "## 第 N 页" when the document has zero semantic ATX headings.
+	skipSyntheticPageSplit := hasSemanticATX && hasSyntheticPDFPages
 
 	var rawSections []rawSection
 
@@ -225,26 +231,45 @@ func sectionizeMarkdown(content string, maxRunes int) []db.DocSection {
 	inFence := false
 	fenceMarker := ""
 
-	hasBodyContent := func(rs rawSection) bool {
-		if rs.level == 0 {
-			return strings.TrimSpace(strings.Join(rs.lines, "\n")) != ""
+	hasNonEmptyLines := func(ls []string) bool {
+		for _, l := range ls {
+			if strings.TrimSpace(l) != "" {
+				return true
+			}
 		}
-		if len(rs.lines) <= 1 {
-			return false
-		}
-		return strings.TrimSpace(strings.Join(rs.lines[1:], "\n")) != ""
+		return false
 	}
 
-	flushCurrent := func(endLine int, allowHeadingOnly bool) {
-		text := strings.TrimSpace(strings.Join(current.lines, "\n"))
-		if text == "" {
-			return
+	// transitionToHeading switches to a new heading without emitting heading-only empty
+	// shell sections. Only sections with substantive body content are flushed; otherwise
+	// preceding cover/subtitle or page-marker lines are carried into the next section so
+	// no text is lost from FTS5 search and line ranges remain exact.
+	transitionToHeading := func(lvl int, title string, lineNo int, headingLines []string) {
+		var carried []string
+		startLine := lineNo
+		if current.hasBody {
+			current.endLine = lineNo - 1
+			rawSections = append(rawSections, current)
+		} else if hasNonEmptyLines(current.lines) {
+			carried = append(carried, current.lines...)
+			startLine = current.startLine
 		}
-		if !allowHeadingOnly && !hasBodyContent(current) {
-			return
+
+		headingStack[lvl] = title
+		for k := lvl + 1; k <= 6; k++ {
+			headingStack[k] = ""
 		}
-		current.endLine = endLine
-		rawSections = append(rawSections, current)
+
+		secLines := make([]string, 0, len(carried)+len(headingLines))
+		secLines = append(secLines, carried...)
+		secLines = append(secLines, headingLines...)
+		current = rawSection{
+			heading:   buildHeadingPath(headingStack, lvl),
+			level:     lvl,
+			startLine: startLine,
+			lines:     secLines,
+			hasBody:   false,
+		}
 	}
 
 	for idx := 0; idx < len(lines); idx++ {
@@ -263,65 +288,61 @@ func sectionizeMarkdown(content string, maxRunes int) []db.DocSection {
 				fenceMarker = ""
 			}
 			current.lines = append(current.lines, line)
+			current.hasBody = true
 			continue
 		}
 
 		if !inFence {
 			if lvl, title, ok := parseATXHeading(line); ok {
-				if len(current.lines) > 0 {
-					flushCurrent(lineNo-1, lvl <= current.level)
+				if skipSyntheticPageSplit && reSyntheticPDFPage.MatchString(title) {
+					current.lines = append(current.lines, line)
+					continue
 				}
-				headingStack[lvl] = title
-				for k := lvl + 1; k <= 6; k++ {
-					headingStack[k] = ""
-				}
-				current = rawSection{
-					heading:   buildHeadingPath(headingStack, lvl),
-					level:     lvl,
-					startLine: lineNo,
-					lines:     []string{line},
-				}
+				transitionToHeading(lvl, title, lineNo, []string{line})
 				continue
 			}
 
-			// Run heuristic heading detection whenever the doc has no semantic ATX headings
-			// (including multi-page PDFs that only contain synthetic "## 第 N 页" markers).
-			if !hasSemanticATX {
+			// Run heuristic heading detection when the doc has no semantic ATX headings,
+			// or inside multi-page PDFs (so chapter/numbered headings remain indexed even
+			// when large-font headings were promoted to ###).
+			if !hasSemanticATX || hasSyntheticPDFPages {
 				if lvl, title, consumeNext, ok := detectHeuristicHeading(lines, idx); ok {
 					effectiveLvl := lvl
-					if hasSyntheticPDFPages {
+					if hasSyntheticPDFPages && !skipSyntheticPageSplit {
 						// Nest detected PDF chapter/section headings under "## 第 N 页".
 						effectiveLvl = lvl + 2
 						if effectiveLvl > 6 {
 							effectiveLvl = 6
 						}
 					}
-					if len(current.lines) > 0 {
-						flushCurrent(lineNo-1, effectiveLvl <= current.level)
-					}
-					headingStack[effectiveLvl] = title
-					for k := effectiveLvl + 1; k <= 6; k++ {
-						headingStack[k] = ""
-					}
 					secLines := []string{line}
 					if consumeNext && idx+1 < len(lines) {
 						idx++
 						secLines = append(secLines, lines[idx])
 					}
-					current = rawSection{
-						heading:   buildHeadingPath(headingStack, effectiveLvl),
-						level:     effectiveLvl,
-						startLine: lineNo,
-						lines:     secLines,
-					}
+					transitionToHeading(effectiveLvl, title, lineNo, secLines)
 					continue
 				}
 			}
 		}
 
 		current.lines = append(current.lines, line)
+		if inFence || trimmed != "" {
+			current.hasBody = true
+		}
 	}
-	flushCurrent(len(lines), true)
+
+	// Flush the final section. If the tail only holds heading-only / page-marker lines,
+	// attach them to the previous section instead of emitting an empty shell section
+	// (unless the entire document has no body lines at all).
+	if current.hasBody || (len(rawSections) == 0 && hasNonEmptyLines(current.lines)) {
+		current.endLine = len(lines)
+		rawSections = append(rawSections, current)
+	} else if len(rawSections) > 0 && hasNonEmptyLines(current.lines) {
+		last := &rawSections[len(rawSections)-1]
+		last.lines = append(last.lines, current.lines...)
+		last.endLine = len(lines)
+	}
 
 	// Truly heading-less document: tighten chunk size so BM25 & citation highlighting stay sharp.
 	allHeadingless := len(rawSections) > 0

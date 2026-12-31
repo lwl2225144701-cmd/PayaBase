@@ -16,11 +16,12 @@ var (
 	ErrEmptyContent    = errors.New("未能从文档中提取到有效文本内容")
 )
 
-// ExtractedAsset holds a binary image/media asset extracted from a document (e.g. DOCX).
+// ExtractedAsset holds a binary image/media asset extracted from a document (e.g. DOCX / PDF).
 type ExtractedAsset struct {
-	Filename string
-	MIMEType string
-	Data     []byte
+	Filename     string
+	MIMEType     string
+	Data         []byte
+	FallbackText string // Optional text extracted inside a cropped vector figure when VLM is absent
 }
 
 // ParseOptions configures optional parsing behaviors such as asset URL prefixing,

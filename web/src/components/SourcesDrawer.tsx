@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { formatParseProgress } from "@/lib/parseProgress";
 import { leafHeading, stripMarkdownSyntax } from "@/lib/snippet";
 import type { DocumentItem, SearchHit } from "@/types";
 import { useToast } from "./Toast";
@@ -380,23 +381,42 @@ export function SourcesDrawer({
                         </div>
 
                         {isParsing ? (
-                          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-accent">
-                            <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                            <span className="truncate">
-                              {doc.parse_progress ||
-                                (status === "pending"
-                                  ? locale === "zh"
-                                    ? "排队中"
-                                    : "Queued"
-                                  : locale === "zh"
-                                    ? "解析中"
-                                    : "Parsing")}
-                            </span>
-                            <span className="text-ink-muted">·</span>
-                            <span className="shrink-0 text-ink-muted">
-                              {formatFileSize(doc.file_size)}
-                            </span>
-                          </div>
+                          (() => {
+                            const prog = formatParseProgress(status, doc.parse_progress, locale);
+                            return (
+                              <div className="mt-1 space-y-1.5">
+                                <div className="flex items-center gap-1.5 text-[11px] text-accent">
+                                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                                  <span className="truncate">
+                                    {doc.parse_progress ||
+                                      (status === "pending"
+                                        ? locale === "zh"
+                                          ? "排队中"
+                                          : "Queued"
+                                        : locale === "zh"
+                                          ? "解析中"
+                                          : "Parsing")}
+                                  </span>
+                                  <span className="shrink-0 font-mono text-[10.5px] text-accent/80">
+                                    {prog.percent}%
+                                  </span>
+                                  <span className="text-ink-muted">·</span>
+                                  <span className="shrink-0 text-ink-muted">
+                                    {formatFileSize(doc.file_size)}
+                                  </span>
+                                </div>
+                                <div className="h-[2px] w-full overflow-hidden rounded-full bg-accent/15 dark:bg-white/[0.08]">
+                                  <div
+                                    className={[
+                                      "h-full rounded-full bg-accent transition-[width] duration-300 ease-out",
+                                      prog.indeterminate ? "animate-pulse" : "",
+                                    ].join(" ")}
+                                    style={{ width: `${prog.percent}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })()
                         ) : isFailed ? (
                           <div
                             className="mt-1 flex items-center gap-1 text-[11px] text-conflict"

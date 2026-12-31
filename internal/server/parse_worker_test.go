@@ -374,3 +374,103 @@ func TestParseWorkerRecoversPendingOnServerRestartAndHandlesPanic(t *testing.T) 
 		t.Fatalf("expected panic to mark doc failed with friendly message, got status=%q err=%q", failedDoc.ParseStatus, failedDoc.ParseError)
 	}
 }
+
+func TestParseWorkerMultiPhaseProgressTransitions(t *testing.T) {
+	// Unit-check phase classification across all pipeline stages.
+	cases := map[string]string{
+		"正在读取文件":       "read",
+		"正在解析第 4/15 页":  "parse_pages",
+		"正在理解第 1/7 张图示": "caption_images",
+		"正在视觉解析第 2/8 页": "vlm_pages",
+		"正在写入索引":       "index",
+	}
+	for stage, want := range cases {
+		if got := progressStagePhase(stage); got != want {
+			t.Errorf("progressStagePhase(%q) = %q, want %q", stage, got, want)
+		}
+	}
+
+	tmpDir := t.TempDir()
+	filesDir := filepath.Join(tmpDir, "files")
+	if err := os.MkdirAll(filesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store, err := db.Open(filepath.Join(tmpDir, "phase.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	captionPhaseReached := make(chan struct{}, 1)
+	releaseCh := make(chan struct{})
+
+	fakeParse := func(filename string, data []byte, opts parser.ParseOptions) (*parser.ParsedDocument, error) {
+		if opts.OnProgress != nil {
+			// Phase 1 reaches done=5/5, then transitions to Phase 2 with done=1/3 (smaller done!).
+			opts.OnProgress(1, 5, "正在解析第 1/5 页")
+			opts.OnProgress(5, 5, "正在解析第 5/5 页")
+			opts.OnProgress(1, 3, "正在理解第 1/3 张图示")
+			// Out-of-order regression within the same phase must still be dropped.
+			opts.OnProgress(0, 3, "正在理解第 0/3 张图示")
+		}
+		select {
+		case captionPhaseReached <- struct{}{}:
+		default:
+		}
+		select {
+		case <-releaseCh:
+		case <-opts.Context.Done():
+			return nil, opts.Context.Err()
+		}
+		if opts.OnProgress != nil {
+			opts.OnProgress(3, 3, "正在理解第 3/3 张图示")
+		}
+		return &parser.ParsedDocument{
+			FileType:   "pdf",
+			ContentMD:  "# Multi Phase\n\nAll phases completed.",
+			CharCount:  30,
+			EngineUsed: parser.PDFModeBuiltin,
+			Outline:    []db.OutlineItem{{SectionNo: 1, Heading: "Multi Phase", Level: 1, StartLine: 1, EndLine: 3, CharCount: 30}},
+			Sections:   []db.DocSection{{SectionNo: 1, Heading: "Multi Phase", Level: 1, StartLine: 1, EndLine: 3, Content: "All phases completed.", CharCount: 30}},
+		}, nil
+	}
+
+	cfg := &config.Config{
+		Addr:          "127.0.0.1:0",
+		DataDir:       tmpDir,
+		DBPath:        filepath.Join(tmpDir, "phase.db"),
+		FilesDir:      filesDir,
+		SecretKey:     bytes.Repeat([]byte{4}, 32),
+		CORSOrigins:   []string{"http://localhost:5173"},
+		MaxUploadSize: 32 << 20,
+	}
+	srv := New(cfg, store, slog.New(slog.NewTextHandler(io.Discard, nil)), WithParseFunc(fakeParse))
+	t.Cleanup(srv.Close)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	client := ts.Client()
+	kbID := createKBForWorkerTest(t, client, ts.URL, "多阶段进度库")
+	code, payload := uploadBytesToKB(t, client, ts.URL, kbID, "multiphase.pdf", buildValidTestPDF("phase"))
+	if code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d", code)
+	}
+	docID := payload["data"].(map[string]any)["id"].(string)
+
+	select {
+	case <-captionPhaseReached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("caption phase not reached in time")
+	}
+
+	midDoc := getDocForTest(t, client, ts.URL, kbID, docID)
+	if midDoc.ParseProgress != "正在理解第 1/3 张图示" {
+		t.Fatalf("expected phase transition progress '正在理解第 1/3 张图示' (not swallowed by maxDone=5), got %q", midDoc.ParseProgress)
+	}
+
+	close(releaseCh)
+	finalDoc := waitForDocTerminal(t, client, ts.URL, kbID, docID, 10*time.Second)
+	if finalDoc.ParseStatus != db.ParseStatusReady || finalDoc.ParseProgress != "" {
+		t.Fatalf("expected ready with empty progress, got status=%q progress=%q", finalDoc.ParseStatus, finalDoc.ParseProgress)
+	}
+}

@@ -59,6 +59,31 @@ func TestBuildOutlineSummaryTruncation(t *testing.T) {
 	}
 }
 
+func TestTopLevelHeadingsSkipsLegacyPDFPagePrefix(t *testing.T) {
+	legacyOutline := []db.OutlineItem{
+		{SectionNo: 1, Heading: "第 1 页 > 个人简介", Level: 3},
+		{SectionNo: 2, Heading: "第 1 页 > 技术栈总结 > 后端", Level: 4},
+		{SectionNo: 3, Heading: "第 2 页 > 项目经历", Level: 3},
+		{SectionNo: 4, Heading: "第 3 页", Level: 2},
+	}
+	got := topLevelHeadings(legacyOutline, 5)
+	want := []string{"个人简介", "技术栈总结", "项目经历"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("topLevelHeadings(legacy) = %v, want %v", got, want)
+	}
+
+	// Pure page-only outline (scanned PDF without semantic headings) falls back to page labels.
+	scannedOutline := []db.OutlineItem{
+		{SectionNo: 1, Heading: "第 1 页", Level: 2},
+		{SectionNo: 2, Heading: "第 2 页", Level: 2},
+	}
+	gotScan := topLevelHeadings(scannedOutline, 5)
+	wantScan := []string{"第 1 页", "第 2 页"}
+	if strings.Join(gotScan, "|") != strings.Join(wantScan, "|") {
+		t.Fatalf("topLevelHeadings(scanned) = %v, want %v", gotScan, wantScan)
+	}
+}
+
 func TestRunnerFastPathSmallKB(t *testing.T) {
 	ctx := context.Background()
 	store, err := db.Open(":memory:")

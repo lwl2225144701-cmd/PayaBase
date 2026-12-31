@@ -155,6 +155,23 @@ export const api = {
   },
   getDoc: (kbId: string, docId: string) =>
     request<DocumentItem>(`/api/kbs/${encodeURIComponent(kbId)}/docs/${encodeURIComponent(docId)}`),
+  fetchDocRawBlob: async (kbId: string, docId: string, signal?: AbortSignal): Promise<Blob> => {
+    const resp = await fetch(
+      `/api/kbs/${encodeURIComponent(kbId)}/docs/${encodeURIComponent(docId)}/raw`,
+      { headers: authHeaders(), signal }
+    );
+    if (!resp.ok) {
+      let msg = `加载原文件失败 (HTTP ${resp.status})`;
+      try {
+        const errObj = (await resp.json()) as { error?: string };
+        if (errObj.error) msg = errObj.error;
+      } catch {
+        // ignore non-JSON body
+      }
+      throw new APIError(resp.status, msg);
+    }
+    return resp.blob();
+  },
   getDocSections: (kbId: string, docId: string, sectionNo?: number, window = 0) => {
     const qs = sectionNo ? `?section_no=${sectionNo}&window=${window}` : "";
     return request<DocSection[]>(

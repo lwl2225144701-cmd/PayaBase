@@ -270,7 +270,13 @@ func (s *Server) resolveEffectiveFromConfig(ctx context.Context, cfg parser.PDFP
 		return cfg, "已选 MinerU 兜底，请填写服务地址", false
 	case parser.PDFFallbackVLM:
 		if cfg.Endpoint != "" && cfg.ModelName != "" {
-			return cfg, fmt.Sprintf("扫描/乱码自动切换视觉模型（%s）", cfg.ModelName), true
+			resolved := cfg
+			if resolved.VisionBaseURL == "" {
+				resolved.VisionBaseURL = cfg.Endpoint
+				resolved.VisionModel = cfg.ModelName
+				resolved.VisionAPIKey = cfg.APIKey
+			}
+			return resolved, fmt.Sprintf("扫描/乱码自动切换视觉模型（%s）", cfg.ModelName), true
 		}
 		return cfg, "已选 VLM 兜底，请填写接口地址与模型名", false
 	default: // PDFFallbackAuto
@@ -281,6 +287,9 @@ func (s *Server) resolveEffectiveFromConfig(ctx context.Context, cfg parser.PDFP
 			resolved.Endpoint = ep
 			resolved.ModelName = model
 			resolved.APIKey = key
+			resolved.VisionBaseURL = ep
+			resolved.VisionModel = model
+			resolved.VisionAPIKey = key
 			return resolved, summary + "（仅扫描/乱码自动触发）", true
 		}
 		return cfg, "普通电子版纯 Go 极速解析；当前未发现视觉模型（添加支持视觉的模型或绑定 MinerU 后自动解锁扫描件识别）", false

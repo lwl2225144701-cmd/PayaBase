@@ -286,17 +286,10 @@ export function WorkspacePage() {
             nextStatus === "ready"
           ) {
             finishedCount++;
-            const suffix =
-              d.parse_engine === "vlm"
-                ? locale === "zh"
-                  ? "（已自动视觉识图）"
-                  : " (vision fallback)"
-                : "";
             toast(
-              locale === "zh"
-                ? `《${d.title}》解析完成${suffix}`
-                : `${d.title} parsed${suffix}`,
-              "success"
+              locale === "zh" ? `解析完成 · ${d.title}` : `Parsed · ${d.title}`,
+              "success",
+              { key: `parse:${d.id}` }
             );
           } else if (
             (prevStatus === "pending" || prevStatus === "parsing") &&
@@ -305,9 +298,10 @@ export function WorkspacePage() {
             finishedCount++;
             toast(
               locale === "zh"
-                ? `《${d.title}》解析失败：${d.parse_error || "请重试"}`
-                : `${d.title} failed: ${d.parse_error || "please retry"}`,
-              "error"
+                ? `解析失败 · ${d.title}`
+                : `Parse failed · ${d.title}`,
+              "error",
+              { key: `parse:${d.id}` }
             );
           }
         }
@@ -442,7 +436,7 @@ export function WorkspacePage() {
 
     setUploading(true);
     let okCount = 0;
-    let queuedCount = 0;
+    const queuedDocIds: string[] = [];
     let dupCount = 0;
     let totalMS = 0;
     const autoUpgradeNotes: string[] = [];
@@ -453,7 +447,7 @@ export function WorkspacePage() {
           if (res.meta.duplicate) {
             dupCount++;
           } else if (res.meta.queued) {
-            queuedCount++;
+            queuedDocIds.push(res.data.id);
           } else {
             okCount++;
             if (res.meta.engine_used && res.meta.engine_used !== "builtin" && res.meta.auto_note) {
@@ -471,12 +465,17 @@ export function WorkspacePage() {
           toast(autoUpgradeNotes[0], "info");
         }
       }
-      if (queuedCount > 0) {
+      if (queuedDocIds.length === 1) {
+        toast(locale === "zh" ? "正在后台解析…" : "Parsing in background…", "info", {
+          key: `parse:${queuedDocIds[0]}`,
+        });
+      } else if (queuedDocIds.length > 1) {
         toast(
           locale === "zh"
-            ? `已接收 ${queuedCount} 份 PDF，正在后台解析...`
-            : `Queued ${queuedCount} PDF(s) for background parsing...`,
-          "info"
+            ? `正在后台解析 ${queuedDocIds.length} 份 PDF…`
+            : `Parsing ${queuedDocIds.length} PDFs…`,
+          "info",
+          { key: "parse:batch" }
         );
       } else if (okCount === 0 && dupCount > 0) {
         toast(t.toastUploadDuplicates(dupCount), "info");
@@ -489,26 +488,21 @@ export function WorkspacePage() {
 
   const handleRetryDoc = async (doc: DocumentItem) => {
     if (!activeKbId) return;
+    const parseKey = `parse:${doc.id}`;
     try {
       const res = await api.reparseDoc(activeKbId, doc.id);
       if (res.meta.queued) {
-        toast(
-          locale === "zh"
-            ? `《${doc.title}》已重新加入后台解析队列`
-            : `${doc.title} re-queued for parsing`,
-          "info"
-        );
+        toast(locale === "zh" ? "正在后台解析…" : "Parsing in background…", "info", {
+          key: parseKey,
+        });
       } else {
-        toast(
-          locale === "zh"
-            ? `《${doc.title}》重新解析完成`
-            : `${doc.title} re-parsed`,
-          "success"
-        );
+        toast(locale === "zh" ? `解析完成 · ${doc.title}` : `Parsed · ${doc.title}`, "success", {
+          key: parseKey,
+        });
       }
       await Promise.all([loadDocsForKB(activeKbId), loadKBsAndConvs()]);
     } catch (err) {
-      toast(err instanceof Error ? err.message : t.errUploadFailed, "error");
+      toast(err instanceof Error ? err.message : t.errUploadFailed, "error", { key: parseKey });
     }
   };
 
@@ -1469,7 +1463,7 @@ export function WorkspacePage() {
         onClose={() => setReaderTarget(null)}
         onDocReparsed={() => {
           if (activeKbId) {
-            void Promise.all([loadDocsForKB(activeKbId), loadKBsAndConvs()]);
+            void Promise.all([loadDocsForKB(activeKbId, true), loadKBsAndConvs()]);
           }
         }}
       />
