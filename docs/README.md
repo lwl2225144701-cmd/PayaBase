@@ -17,3 +17,9 @@
   - [payabase-eval-benchmarks.jpg](./eval/assets/payabase-eval-benchmarks.jpg)（评测大屏 · 默认单模型视图）
   - [payabase-eval-traces.jpg](./eval/assets/payabase-eval-traces.jpg)（调用追踪与 5 步瀑布条）
   - [payabase-eval-datasets.jpg](./eval/assets/payabase-eval-datasets.jpg)（题库管理与一键 AI 出题）
+
+## 3. 核心引擎分阶段验收与技术归档（`docs/stages/`）
+按核心能力演进分阶段沉淀架构职责、关键踩坑记录、重构摘要与自动化验收基线，统一采用 `stage<N>-<topic>.md` 命名规范：
+- [stage1-pdf-parsing.md](./stages/stage1-pdf-parsing.md)：阶段 1 —— 纯 Go 内嵌 WASM PDFium 解析、矢量图裁剪、中文字体渲染、异步队列与原件/对照阅读器归档
+- `stage2-fts5-retrieval.md`（预留）：阶段 2 —— SQLite FTS5 分词策略与 BM25 召回验证
+- `stage3-agent-citations.md`（预留）：阶段 3 —— Agent 多轮检索问答与 `[Sn]` 引用核查
