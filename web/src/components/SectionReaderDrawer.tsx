@@ -4,6 +4,7 @@ import {
   Code2,
   Copy,
   Download,
+  ExternalLink,
   ListTree,
   Loader2,
   Maximize2,
@@ -14,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { parseFeishuSourceMeta } from "@/lib/feishu";
 import { useI18n } from "@/lib/i18n";
 import { formatParseProgress } from "@/lib/parseProgress";
 import { buildReaderTocItems, inferPageNoAtLine, type TocHeading } from "@/lib/readerToc";
@@ -647,6 +649,8 @@ export function SectionReaderDrawer({
     doc?.parse_progress,
     locale
   );
+  const isFeishuDoc = doc?.source_type === "feishu";
+  const feishuMeta = isFeishuDoc ? parseFeishuSourceMeta(doc) : null;
 
   return (
     <div
@@ -674,6 +678,11 @@ export function SectionReaderDrawer({
                 </span>
               </>
             )}
+            {isFeishuDoc && (
+              <span className="feishu-badge shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold leading-none">
+                FEISHU
+              </span>
+            )}
             <span className="min-w-0 truncate font-medium text-[#0F172A] dark:text-ink">
               {docName}
             </span>
@@ -686,6 +695,17 @@ export function SectionReaderDrawer({
 
           {/* Right Controls */}
           <div className="flex shrink-0 items-center gap-1.5">
+            {isFeishuDoc && feishuMeta?.web_url && (
+              <a
+                href={feishuMeta.web_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-[12px] font-medium text-accent transition hover:bg-accent-soft dark:border-white/[0.1] dark:bg-[#252529]"
+              >
+                <span>{locale === "zh" ? "飞书原文" : "Feishu Doc"}</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
             {/* Segmented Mode Pill: PDF -> 原件 | 解析 (| 对照 in fullscreen), Others -> 阅读 | 原文 */}
             <div
               className="recessed-track inline-flex items-center gap-0.5 rounded-[9px] p-[2px]"

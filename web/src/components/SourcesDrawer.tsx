@@ -5,6 +5,7 @@ import {
   Eye,
   FileText,
   Loader2,
+  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
@@ -13,10 +14,12 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { connectorStatusDotClass, formatShortTime, parseFeishuSourceMeta } from "@/lib/feishu";
 import { useI18n } from "@/lib/i18n";
 import { formatParseProgress } from "@/lib/parseProgress";
 import { leafHeading, stripMarkdownSyntax } from "@/lib/snippet";
-import type { DocumentItem, SearchHit } from "@/types";
+import type { ConnectorState, DocumentItem, SearchHit } from "@/types";
+import { FeishuLogo } from "./FeishuLogo";
 import { useToast } from "./Toast";
 
 interface SourcesDrawerProps {
@@ -26,9 +29,12 @@ interface SourcesDrawerProps {
   docs: DocumentItem[];
   scopedDocIds: string[]; // empty = all docs in scope
   uploading: boolean;
+  feishuState?: ConnectorState;
   onClose: () => void;
   onChangeScope: (nextIds: string[]) => void;
   onUploadFiles: (files: FileList | File[]) => Promise<void>;
+  onOpenFeishuImport?: () => void;
+  onSyncDoc?: (doc: DocumentItem) => Promise<void>;
   onDeleteDoc: (doc: DocumentItem) => Promise<void>;
   onRetryDoc?: (doc: DocumentItem) => Promise<void>;
   onPreviewSection: (docId: string, docTitle: string, sectionNo?: number) => void;
@@ -60,9 +66,12 @@ export function SourcesDrawer({
   docs,
   scopedDocIds,
   uploading,
+  feishuState,
   onClose,
   onChangeScope,
   onUploadFiles,
+  onOpenFeishuImport,
+  onSyncDoc,
   onDeleteDoc,
   onRetryDoc,
   onPreviewSection,
@@ -75,6 +84,7 @@ export function SourcesDrawer({
   const [dragging, setDragging] = useState(false);
   const [deletingId, setDeletingId] = useState("");
   const [retryingId, setRetryingId] = useState("");
+  const [syncingId, setSyncingId] = useState("");
 
   // Instant SQLite FTS5 content search inside drawer
   const [ftsSearching, setFtsSearching] = useState(false);
@@ -191,8 +201,16 @@ export function SourcesDrawer({
           </button>
         </div>
 
-        {/* Upload Dropzone */}
-        <div className="border-b border-line px-5 py-3.5">
+        {/* Side-by-Side Local Upload / Feishu Import Actions */}
+        <div
+          className="border-b border-line px-5 py-3"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={handleDrop}
+        >
           <input
             ref={fileInputRef}
             type="file"
@@ -206,32 +224,43 @@ export function SourcesDrawer({
               }
             }}
           />
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={handleDrop}
-            onClick={() => !uploading && fileInputRef.current?.click()}
-            className={[
-              "flex cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-dashed px-4 py-3 text-xs transition",
-              dragging
-                ? "border-accent bg-accent-soft text-accent"
-                : "border-line-strong bg-subtle/40 text-ink-secondary hover:border-accent hover:bg-accent-soft/40 hover:text-accent",
-            ].join(" ")}
-          >
-            {uploading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                <span>{t.uploadIndexing}</span>
-              </>
-            ) : (
-              <>
-                <Upload className="h-4 w-4 text-accent" />
-                <span>{t.uploadDropHint}</span>
-              </>
-            )}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => !uploading && fileInputRef.current?.click()}
+              className={[
+                "inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed px-3 py-2 text-xs font-medium transition disabled:opacity-50",
+                dragging
+                  ? "border-accent bg-accent-soft text-accent"
+                  : "border-line-strong bg-subtle/40 text-ink-secondary hover:border-accent hover:bg-accent-soft/30 hover:text-accent",
+              ].join(" ")}
+              title={t.uploadDropHint}
+            >
+              {uploading ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                  <span>{locale === "zh" ? "上传中..." : "Uploading..."}</span>
+                </>
+              ) : (
+                <>
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{locale === "zh" ? "上传文件" : "Upload Files"}</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenFeishuImport?.()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-ink transition hover:border-accent-border hover:bg-accent-soft/25 dark:bg-[#141416]"
+            >
+              <FeishuLogo className="h-3.5 w-3.5 shrink-0" />
+              <span>{locale === "zh" ? "飞书导入" : "Feishu Import"}</span>
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${connectorStatusDotClass(feishuState)}`}
+              />
+            </button>
           </div>
         </div>
 
@@ -337,6 +366,11 @@ export function SourcesDrawer({
                   const status = doc.parse_status || "ready";
                   const isParsing = status === "pending" || status === "parsing";
                   const isFailed = status === "failed";
+                  const isFeishu = doc.source_type === "feishu";
+                  const feishuMeta = isFeishu ? parseFeishuSourceMeta(doc) : null;
+                  const syncTimeLabel = isFeishu
+                    ? formatShortTime(feishuMeta?.synced_at || doc.created_at, locale)
+                    : "";
                   return (
                     <div
                       key={doc.id}
@@ -369,11 +403,11 @@ export function SourcesDrawer({
                       >
                         <div className="flex items-center gap-1.5">
                           <span
-                            className={`shrink-0 rounded border px-1 py-0.2 font-mono text-[9.5px] font-semibold uppercase ${fileBadgeStyle(
-                              doc.file_type
-                            )}`}
+                            className={`shrink-0 rounded border px-1 py-0.2 font-mono text-[9.5px] font-semibold uppercase ${
+                              isFeishu ? "feishu-badge" : fileBadgeStyle(doc.file_type)
+                            }`}
                           >
-                            {doc.file_type}
+                            {isFeishu ? "FEISHU" : doc.file_type}
                           </span>
                           <span className="truncate text-[13px] font-medium text-ink">
                             {doc.title}
@@ -428,17 +462,44 @@ export function SourcesDrawer({
                             </span>
                           </div>
                         ) : (
-                          <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-muted">
+                          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-ink-muted">
                             <span>{t.sectionsUnit(doc.section_count)}</span>
                             <span>·</span>
                             <span>{t.charsUnit(doc.char_count.toLocaleString())}</span>
                             <span>·</span>
-                            <span>{formatFileSize(doc.file_size)}</span>
+                            {isFeishu ? (
+                              <span className="truncate text-[#0F766E] dark:text-[#2DD4BF]">
+                                {syncTimeLabel}
+                              </span>
+                            ) : (
+                              <span>{formatFileSize(doc.file_size)}</span>
+                            )}
                           </div>
                         )}
                       </div>
 
                       <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition group-hover:opacity-100">
+                        {isFeishu && onSyncDoc && !isParsing && (
+                          <button
+                            type="button"
+                            disabled={syncingId === doc.id}
+                            onClick={async () => {
+                              setSyncingId(doc.id);
+                              try {
+                                await onSyncDoc(doc);
+                              } finally {
+                                setSyncingId("");
+                              }
+                            }}
+                            className="rounded-lg p-1.5 text-ink-muted transition hover:bg-surface hover:text-[#0F766E] disabled:opacity-40 dark:hover:text-[#2DD4BF]"
+                            title={locale === "zh" ? "同步最新" : "Sync latest"}
+                            aria-label={locale === "zh" ? "同步最新" : "Sync latest"}
+                          >
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${syncingId === doc.id ? "animate-spin" : ""}`}
+                            />
+                          </button>
+                        )}
                         {isFailed && onRetryDoc ? (
                           <button
                             type="button"

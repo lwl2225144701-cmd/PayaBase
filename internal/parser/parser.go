@@ -62,6 +62,28 @@ func SupportedExt(filename string) (string, bool) {
 	}
 }
 
+// BuildParsedMarkdownDocument parses in-memory Markdown text (e.g. imported from Feishu)
+// through the exact same normalization, heading extraction, sectioning, and line-number
+// alignment pipeline as local .md file uploads.
+func BuildParsedMarkdownDocument(title, rawMarkdown string) (*ParsedDocument, error) {
+	mdText := strings.TrimSpace(normalizeHTMLImages(normalizeText(rawMarkdown)))
+	if mdText == "" {
+		return nil, ErrEmptyContent
+	}
+	parsed, err := finalizeParsedMarkdown("md", mdText, nil, "", "")
+	if err != nil {
+		return nil, err
+	}
+	// If the Markdown had no headings at all and fell back to the generic "正文" heading,
+	// enrich the single section/outline heading with the document title when available.
+	cleanTitle := strings.TrimSpace(title)
+	if cleanTitle != "" && len(parsed.Sections) == 1 && parsed.Sections[0].Heading == "正文" {
+		parsed.Sections[0].Heading = cleanTitle
+		parsed.Outline[0].Heading = cleanTitle
+	}
+	return parsed, nil
+}
+
 // Parse extracts normalized Markdown/text and builds natural structural sections.
 func Parse(filename string, data []byte) (*ParsedDocument, error) {
 	return ParseWithOptions(filename, data, ParseOptions{})
@@ -105,6 +127,14 @@ func ParseWithOptions(filename string, data []byte, opts ParseOptions) (*ParsedD
 		return nil, ErrEmptyContent
 	}
 
+	return finalizeParsedMarkdown(ext, mdText, assets, engineUsed, autoNote)
+}
+
+func finalizeParsedMarkdown(
+	fileType, mdText string,
+	assets []ExtractedAsset,
+	engineUsed, autoNote string,
+) (*ParsedDocument, error) {
 	sections := sectionizeMarkdown(mdText, defaultMaxSectionRunes)
 	if len(sections) == 0 {
 		return nil, ErrEmptyContent
@@ -123,7 +153,7 @@ func ParseWithOptions(filename string, data []byte, opts ParseOptions) (*ParsedD
 	}
 
 	return &ParsedDocument{
-		FileType:   ext,
+		FileType:   fileType,
 		ContentMD:  mdText,
 		CharCount:  utf8.RuneCountInString(mdText),
 		Outline:    outline,

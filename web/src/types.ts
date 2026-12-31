@@ -34,6 +34,9 @@ export interface DocumentItem {
   parse_progress?: string;
   parse_error?: string;
   parse_engine?: string;
+  source_type?: "upload" | "feishu" | "notion" | string;
+  source_uri?: string;
+  source_meta_json?: string;
   created_at: string;
 }
 
@@ -415,4 +418,124 @@ export interface DeliverableStreamCallbacks {
   onProgress?: (chars: number) => void;
   onDeliverable?: (d: Deliverable) => void;
   onError?: (message: string) => void;
+}
+
+// ==================== Connectors (Feishu / Planned) ====================
+
+export type ConnectorState = "connected" | "logged_out" | "not_installed" | "planned";
+
+export interface ConnectorInfo {
+  id: string;
+  name: string;
+  available: boolean;
+  planned: boolean;
+  state: ConnectorState;
+  account_name?: string;
+  app_id?: string;
+  cli_path?: string;
+  error?: string;
+}
+
+export interface FeishuLoginSession {
+  session_id: string;
+  status: "pending" | "completed" | "failed" | "expired";
+  auth_url: string;
+  user_code?: string;
+  message?: string;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface FeishuStatus {
+  state: "connected" | "logged_out" | "not_installed";
+  installed: boolean;
+  logged_in: boolean;
+  cli_path?: string;
+  app_id?: string;
+  brand?: string;
+  account_name?: string;
+  open_id?: string;
+  token_status?: string;
+  missing_scopes?: string[];
+  install_command?: string;
+  login_session?: FeishuLoginSession;
+  error?: string;
+}
+
+export interface FeishuSpace {
+  space_id: string;
+  name: string;
+  description?: string;
+  space_type?: string;
+  visibility?: string;
+}
+
+export interface FeishuNode {
+  node_token: string;
+  obj_token?: string;
+  obj_type: string;
+  title: string;
+  space_id?: string;
+  space_name?: string;
+  parent_node_token?: string;
+  has_child?: boolean;
+  web_url?: string;
+  updated_at?: string;
+  summary?: string;
+  source_uri: string;
+  revision_id?: number;
+  imported: boolean;
+  has_update: boolean;
+  local_doc_id?: string;
+  local_revision_id?: number;
+}
+
+export interface FeishuSourceMeta {
+  space_id?: string;
+  space_name?: string;
+  node_token?: string;
+  obj_token?: string;
+  obj_type?: string;
+  web_url?: string;
+  revision_id?: number;
+  synced_at?: string;
+}
+
+export interface FeishuImportItemPayload {
+  node_token: string;
+  obj_token?: string;
+  obj_type?: string;
+  title: string;
+  space_id?: string;
+  space_name?: string;
+  web_url?: string;
+  source_uri?: string;
+}
+
+export interface FeishuImportItemResult {
+  source_uri: string;
+  title: string;
+  status: "imported" | "updated" | "failed";
+  revision_id?: number;
+  asset_count?: number;
+  document?: DocumentItem;
+  error?: string;
+}
+
+export interface FeishuImportResponse {
+  imported: number;
+  updated: number;
+  failed: number;
+  items: FeishuImportItemResult[];
+  latency_ms: number;
+}
+
+export interface FeishuSyncResponse {
+  unchanged: boolean;
+  revision_id: number;
+  previous_revision_id: number;
+  synced_at: string;
+  asset_count?: number;
+  document: DocumentItem;
+  latency_ms: number;
 }

@@ -138,6 +138,15 @@ func (s *Store) DeleteKB(ctx context.Context, id string) ([]string, error) {
 
 // ==================== Documents & Sections ====================
 
+func normalizeDocumentSourceDefaults(doc *Document) {
+	if strings.TrimSpace(doc.SourceType) == "" {
+		doc.SourceType = SourceTypeUpload
+	}
+	if strings.TrimSpace(doc.SourceMetaJSON) == "" {
+		doc.SourceMetaJSON = "{}"
+	}
+}
+
 // FindDocumentByHash checks whether a document with identical content already exists in kbID.
 func (s *Store) FindDocumentByHash(ctx context.Context, kbID, contentHash string) (*Document, error) {
 	var d Document
@@ -145,13 +154,15 @@ func (s *Store) FindDocumentByHash(ctx context.Context, kbID, contentHash string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, kb_id, title, file_type, file_size, file_path, content_hash,
 		       outline_json, char_count, section_count,
-		       parse_status, parse_progress, parse_error, parse_engine, created_at
+		       parse_status, parse_progress, parse_error, parse_engine,
+		       source_type, source_uri, source_meta_json, created_at
 		FROM documents
 		WHERE kb_id = ? AND content_hash = ?
 	`, kbID, contentHash).Scan(
 		&d.ID, &d.KBID, &d.Title, &d.FileType, &d.FileSize, &d.FilePath,
 		&d.ContentHash, &outlineJSON, &d.CharCount, &d.SectionCount,
-		&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine, &d.CreatedAt,
+		&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine,
+		&d.SourceType, &d.SourceURI, &d.SourceMetaJSON, &d.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -163,7 +174,100 @@ func (s *Store) FindDocumentByHash(ctx context.Context, kbID, contentHash string
 	if d.Outline == nil {
 		d.Outline = []OutlineItem{}
 	}
+	normalizeDocumentSourceDefaults(&d)
 	return &d, nil
+}
+
+// FindDocumentBySourceURI looks up a connector-imported document by (kb_id, source_uri).
+func (s *Store) FindDocumentBySourceURI(ctx context.Context, kbID, sourceURI string) (*Document, error) {
+	sourceURI = strings.TrimSpace(sourceURI)
+	if sourceURI == "" {
+		return nil, nil
+	}
+	var d Document
+	var outlineJSON string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, kb_id, title, file_type, file_size, file_path, content_hash,
+		       outline_json, char_count, section_count,
+		       parse_status, parse_progress, parse_error, parse_engine,
+		       source_type, source_uri, source_meta_json, created_at
+		FROM documents
+		WHERE kb_id = ? AND source_uri = ?
+	`, kbID, sourceURI).Scan(
+		&d.ID, &d.KBID, &d.Title, &d.FileType, &d.FileSize, &d.FilePath,
+		&d.ContentHash, &outlineJSON, &d.CharCount, &d.SectionCount,
+		&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine,
+		&d.SourceType, &d.SourceURI, &d.SourceMetaJSON, &d.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(outlineJSON), &d.Outline)
+	if d.Outline == nil {
+		d.Outline = []OutlineItem{}
+	}
+	normalizeDocumentSourceDefaults(&d)
+	return &d, nil
+}
+
+// ListDocumentsBySourceType returns all documents of a given source_type (e.g. "feishu") in a KB.
+func (s *Store) ListDocumentsBySourceType(ctx context.Context, kbID, sourceType string) ([]Document, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, kb_id, title, file_type, file_size, file_path, content_hash,
+		       outline_json, char_count, section_count,
+		       parse_status, parse_progress, parse_error, parse_engine,
+		       source_type, source_uri, source_meta_json, created_at
+		FROM documents
+		WHERE kb_id = ? AND source_type = ?
+		ORDER BY created_at DESC
+	`, kbID, sourceType)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	docs := make([]Document, 0)
+	for rows.Next() {
+		var d Document
+		var outlineJSON string
+		if err := rows.Scan(
+			&d.ID, &d.KBID, &d.Title, &d.FileType, &d.FileSize, &d.FilePath,
+			&d.ContentHash, &outlineJSON, &d.CharCount, &d.SectionCount,
+			&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine,
+			&d.SourceType, &d.SourceURI, &d.SourceMetaJSON, &d.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(outlineJSON), &d.Outline)
+		if d.Outline == nil {
+			d.Outline = []OutlineItem{}
+		}
+		normalizeDocumentSourceDefaults(&d)
+		docs = append(docs, d)
+	}
+	return docs, rows.Err()
+}
+
+// UpdateDocumentSourceMeta updates only source_meta_json for a document (e.g. synced_at timestamp).
+func (s *Store) UpdateDocumentSourceMeta(ctx context.Context, kbID, docID, sourceMetaJSON string) error {
+	if strings.TrimSpace(sourceMetaJSON) == "" {
+		sourceMetaJSON = "{}"
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE documents
+		SET source_meta_json = ?
+		WHERE id = ? AND kb_id = ?
+	`, sourceMetaJSON, docID, kbID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // CreatePendingDocument inserts a placeholder document record in 'pending' status
@@ -180,6 +284,7 @@ func (s *Store) CreatePendingDocument(ctx context.Context, doc *Document) error 
 		doc.ParseProgress = "排队中"
 	}
 	doc.ParseError = ""
+	normalizeDocumentSourceDefaults(doc)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -191,11 +296,13 @@ func (s *Store) CreatePendingDocument(ctx context.Context, doc *Document) error 
 		INSERT INTO documents (
 			id, kb_id, title, file_type, file_size, file_path,
 			content_hash, content_md, outline_json, char_count, section_count,
-			parse_status, parse_progress, parse_error, parse_engine, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, '', '[]', 0, 0, ?, ?, '', ?, ?)
+			parse_status, parse_progress, parse_error, parse_engine,
+			source_type, source_uri, source_meta_json, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, '', '[]', 0, 0, ?, ?, '', ?, ?, ?, ?, ?)
 	`,
 		doc.ID, doc.KBID, doc.Title, doc.FileType, doc.FileSize, doc.FilePath,
-		doc.ContentHash, doc.ParseStatus, doc.ParseProgress, doc.ParseEngine, now,
+		doc.ContentHash, doc.ParseStatus, doc.ParseProgress, doc.ParseEngine,
+		doc.SourceType, doc.SourceURI, doc.SourceMetaJSON, now,
 	)
 	if err != nil {
 		return fmt.Errorf("insert pending document: %w", err)
@@ -230,7 +337,8 @@ func (s *Store) ListIncompleteDocuments(ctx context.Context) ([]Document, error)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, kb_id, title, file_type, file_size, file_path, content_hash,
 		       outline_json, char_count, section_count,
-		       parse_status, parse_progress, parse_error, parse_engine, created_at
+		       parse_status, parse_progress, parse_error, parse_engine,
+		       source_type, source_uri, source_meta_json, created_at
 		FROM documents
 		WHERE parse_status IN ('pending', 'parsing')
 		ORDER BY created_at ASC
@@ -247,7 +355,8 @@ func (s *Store) ListIncompleteDocuments(ctx context.Context) ([]Document, error)
 		if err := rows.Scan(
 			&d.ID, &d.KBID, &d.Title, &d.FileType, &d.FileSize, &d.FilePath,
 			&d.ContentHash, &outlineJSON, &d.CharCount, &d.SectionCount,
-			&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine, &d.CreatedAt,
+			&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine,
+			&d.SourceType, &d.SourceURI, &d.SourceMetaJSON, &d.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -255,6 +364,7 @@ func (s *Store) ListIncompleteDocuments(ctx context.Context) ([]Document, error)
 		if d.Outline == nil {
 			d.Outline = []OutlineItem{}
 		}
+		normalizeDocumentSourceDefaults(&d)
 		docs = append(docs, d)
 	}
 	return docs, rows.Err()
@@ -273,6 +383,7 @@ func (s *Store) CreateDocumentWithSections(
 	if doc.ParseStatus == "" {
 		doc.ParseStatus = ParseStatusReady
 	}
+	normalizeDocumentSourceDefaults(doc)
 
 	outlineJSON, err := json.Marshal(doc.Outline)
 	if err != nil {
@@ -289,12 +400,14 @@ func (s *Store) CreateDocumentWithSections(
 		INSERT INTO documents (
 			id, kb_id, title, file_type, file_size, file_path,
 			content_hash, content_md, outline_json, char_count, section_count,
-			parse_status, parse_progress, parse_error, parse_engine, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			parse_status, parse_progress, parse_error, parse_engine,
+			source_type, source_uri, source_meta_json, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		doc.ID, doc.KBID, doc.Title, doc.FileType, doc.FileSize, doc.FilePath,
 		doc.ContentHash, doc.ContentMD, string(outlineJSON), doc.CharCount, doc.SectionCount,
-		doc.ParseStatus, doc.ParseProgress, doc.ParseError, doc.ParseEngine, now,
+		doc.ParseStatus, doc.ParseProgress, doc.ParseError, doc.ParseEngine,
+		doc.SourceType, doc.SourceURI, doc.SourceMetaJSON, now,
 	)
 	if err != nil {
 		return fmt.Errorf("insert document: %w", err)
@@ -457,13 +570,155 @@ func (s *Store) UpdateDocumentContentAndSections(
 	return tx.Commit()
 }
 
+// UpsertDocumentBySourceURI atomically inserts or overwrites a connector-imported document
+// matched by (kb_id, source_uri), rebuilding its structural sections and FTS5 index entries.
+// Returns updated=true when an existing record was overwritten in place.
+func (s *Store) UpsertDocumentBySourceURI(
+	ctx context.Context,
+	doc *Document,
+	sections []DocSection,
+) (bool, error) {
+	sourceURI := strings.TrimSpace(doc.SourceURI)
+	if sourceURI == "" {
+		return false, fmt.Errorf("source_uri is required for upsert")
+	}
+	doc.SourceURI = sourceURI
+	normalizeDocumentSourceDefaults(doc)
+
+	existing, err := s.FindDocumentBySourceURI(ctx, doc.KBID, sourceURI)
+	if err != nil {
+		return false, err
+	}
+	if existing == nil {
+		if err := s.CreateDocumentWithSections(ctx, doc, sections); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+
+	doc.ID = existing.ID
+	doc.CreatedAt = existing.CreatedAt
+	if err := s.UpdateImportedDocumentContent(ctx, doc, sections); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// UpdateImportedDocumentContent atomically updates an imported document's title, hash,
+// file metadata, source_meta_json, parsed Markdown, outline, sections, and FTS5 index.
+func (s *Store) UpdateImportedDocumentContent(
+	ctx context.Context,
+	doc *Document,
+	sections []DocSection,
+) error {
+	now := time.Now().UTC()
+	doc.SectionCount = len(sections)
+	doc.ParseStatus = ParseStatusReady
+	doc.ParseProgress = ""
+	doc.ParseError = ""
+	normalizeDocumentSourceDefaults(doc)
+
+	outlineJSON, err := json.Marshal(doc.Outline)
+	if err != nil {
+		return fmt.Errorf("marshal outline: %w", err)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE documents
+		SET title = ?, file_type = ?, file_size = ?, file_path = ?, content_hash = ?,
+		    content_md = ?, outline_json = ?, char_count = ?, section_count = ?,
+		    parse_status = 'ready', parse_progress = '', parse_error = '', parse_engine = ?,
+		    source_type = ?, source_uri = ?, source_meta_json = ?
+		WHERE id = ? AND kb_id = ?
+	`,
+		doc.Title, doc.FileType, doc.FileSize, doc.FilePath, doc.ContentHash,
+		doc.ContentMD, string(outlineJSON), doc.CharCount, doc.SectionCount, doc.ParseEngine,
+		doc.SourceType, doc.SourceURI, doc.SourceMetaJSON,
+		doc.ID, doc.KBID,
+	)
+	if err != nil {
+		return fmt.Errorf("update imported document: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+
+	// Deleting doc_sections automatically removes old doc_sections_fts rows via trigger.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM doc_sections WHERE doc_id = ?`, doc.ID); err != nil {
+		return fmt.Errorf("clear old sections: %w", err)
+	}
+
+	secStmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO doc_sections (
+			doc_id, kb_id, section_no, heading, level, start_line, end_line, content, char_count
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return err
+	}
+	defer secStmt.Close()
+
+	ftsStmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO doc_sections_fts (
+			rowid, section_id, doc_id, kb_id, title_tok, heading_tok, body_tok
+		) VALUES (?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return err
+	}
+	defer ftsStmt.Close()
+
+	titleTok := TokenizeForIndex(doc.Title)
+	for i := range sections {
+		sec := &sections[i]
+		sec.DocID = doc.ID
+		sec.KBID = doc.KBID
+		insRes, err := secStmt.ExecContext(
+			ctx,
+			sec.DocID, sec.KBID, sec.SectionNo, sec.Heading, sec.Level,
+			sec.StartLine, sec.EndLine, sec.Content, sec.CharCount,
+		)
+		if err != nil {
+			return fmt.Errorf("insert section %d: %w", sec.SectionNo, err)
+		}
+		secID, err := insRes.LastInsertId()
+		if err != nil {
+			return err
+		}
+		sec.ID = secID
+
+		if _, err := ftsStmt.ExecContext(
+			ctx,
+			secID, secID, doc.ID, doc.KBID,
+			titleTok,
+			TokenizeForIndex(sec.Heading),
+			TokenizeForIndex(sec.Content),
+		); err != nil {
+			return fmt.Errorf("index fts section %d: %w", sec.SectionNo, err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE knowledge_bases SET updated_at = ? WHERE id = ?`, now, doc.KBID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
 // ListDocuments returns lightweight metadata + outline for all documents in a KB.
 func (s *Store) ListDocuments(ctx context.Context, kbID, q string) ([]Document, error) {
 	var b strings.Builder
 	b.WriteString(`
 		SELECT id, kb_id, title, file_type, file_size, file_path, content_hash,
 		       outline_json, char_count, section_count,
-		       parse_status, parse_progress, parse_error, parse_engine, created_at
+		       parse_status, parse_progress, parse_error, parse_engine,
+		       source_type, source_uri, source_meta_json, created_at
 		FROM documents
 		WHERE kb_id = ?
 	`)
@@ -487,7 +742,8 @@ func (s *Store) ListDocuments(ctx context.Context, kbID, q string) ([]Document, 
 		if err := rows.Scan(
 			&d.ID, &d.KBID, &d.Title, &d.FileType, &d.FileSize, &d.FilePath,
 			&d.ContentHash, &outlineJSON, &d.CharCount, &d.SectionCount,
-			&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine, &d.CreatedAt,
+			&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine,
+			&d.SourceType, &d.SourceURI, &d.SourceMetaJSON, &d.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -495,6 +751,7 @@ func (s *Store) ListDocuments(ctx context.Context, kbID, q string) ([]Document, 
 		if d.Outline == nil {
 			d.Outline = []OutlineItem{}
 		}
+		normalizeDocumentSourceDefaults(&d)
 		docs = append(docs, d)
 	}
 	return docs, rows.Err()
@@ -509,7 +766,8 @@ func (s *Store) GetDocument(ctx context.Context, kbID, docID string, withContent
 	query := `
 		SELECT id, kb_id, title, file_type, file_size, file_path, content_hash,
 		       content_md, outline_json, char_count, section_count,
-		       parse_status, parse_progress, parse_error, parse_engine, created_at
+		       parse_status, parse_progress, parse_error, parse_engine,
+		       source_type, source_uri, source_meta_json, created_at
 		FROM documents
 		WHERE id = ?
 	`
@@ -522,7 +780,8 @@ func (s *Store) GetDocument(ctx context.Context, kbID, docID string, withContent
 	err := s.db.QueryRowContext(ctx, query, args...).Scan(
 		&d.ID, &d.KBID, &d.Title, &d.FileType, &d.FileSize, &d.FilePath,
 		&d.ContentHash, &contentMD, &outlineJSON, &d.CharCount, &d.SectionCount,
-		&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine, &d.CreatedAt,
+		&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine,
+		&d.SourceType, &d.SourceURI, &d.SourceMetaJSON, &d.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -537,6 +796,7 @@ func (s *Store) GetDocument(ctx context.Context, kbID, docID string, withContent
 	if d.Outline == nil {
 		d.Outline = []OutlineItem{}
 	}
+	normalizeDocumentSourceDefaults(&d)
 	return &d, nil
 }
 

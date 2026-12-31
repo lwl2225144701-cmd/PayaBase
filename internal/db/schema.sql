@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS documents (
     parse_progress TEXT NOT NULL DEFAULT '',
     parse_error    TEXT NOT NULL DEFAULT '',
     parse_engine   TEXT NOT NULL DEFAULT '',
+    source_type      TEXT NOT NULL DEFAULT 'upload',
+    source_uri       TEXT NOT NULL DEFAULT '',
+    source_meta_json TEXT NOT NULL DEFAULT '{}',
     created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(kb_id, content_hash)
 );

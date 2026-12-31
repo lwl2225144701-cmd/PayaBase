@@ -10,6 +10,7 @@ import (
 	"payabase/eval/trace"
 	"payabase/internal/agent"
 	"payabase/internal/config"
+	"payabase/internal/connector"
 	"payabase/internal/db"
 	"payabase/internal/llm"
 	"payabase/internal/parser"
@@ -31,6 +32,7 @@ type Server struct {
 	bench       *bench.Service
 	parseFn     ParseFunc
 	parseWorker *ParseWorker
+	connectors  *connector.Registry
 	mux         *http.ServeMux
 }
 
@@ -55,20 +57,27 @@ func WithParseFunc(fn ParseFunc) Option {
 	}
 }
 
+func WithConnectorRegistry(r *connector.Registry) Option {
+	return func(s *Server) {
+		s.connectors = r
+	}
+}
+
 // New constructs the HTTP server with all registered API routes and starts the background parse worker.
 func New(cfg *config.Config, store *db.Store, logger *slog.Logger, opts ...Option) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	s := &Server{
-		cfg:       cfg,
-		store:     store,
-		logger:    logger,
-		llmClient: llm.NewHTTPClient(),
-		ollama:    llm.NewOllamaDiscoverer(cfg.OllamaBaseURL),
-		traces:    trace.NewStore(store.RawDB()),
-		parseFn:   parser.ParseWithOptions,
-		mux:       http.NewServeMux(),
+		cfg:        cfg,
+		store:      store,
+		logger:     logger,
+		llmClient:  llm.NewHTTPClient(),
+		ollama:     llm.NewOllamaDiscoverer(cfg.OllamaBaseURL),
+		traces:     trace.NewStore(store.RawDB()),
+		parseFn:    parser.ParseWithOptions,
+		connectors: connector.NewRegistry(nil),
+		mux:        http.NewServeMux(),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -86,6 +95,9 @@ func New(cfg *config.Config, store *db.Store, logger *slog.Logger, opts ...Optio
 func (s *Server) Close() {
 	if s.parseWorker != nil {
 		s.parseWorker.Close()
+	}
+	if s.connectors != nil {
+		s.connectors.Close()
 	}
 }
 
@@ -114,7 +126,18 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/kbs/{kb_id}/docs/{doc_id}/sections", s.handleGetDocSections)
 	s.mux.HandleFunc("GET /api/kbs/{kb_id}/docs/{doc_id}/assets/{filename}", s.handleGetDocAsset)
 	s.mux.HandleFunc("POST /api/kbs/{kb_id}/docs/{doc_id}/reparse", s.handleReparseDoc)
+	s.mux.HandleFunc("POST /api/kbs/{kb_id}/docs/{doc_id}/sync", s.handleSyncFeishuDoc)
 	s.mux.HandleFunc("DELETE /api/kbs/{kb_id}/docs/{doc_id}", s.handleDeleteDoc)
+
+	// Connectors & Feishu Knowledge Base Import
+	s.mux.HandleFunc("GET /api/connectors", s.handleListConnectors)
+	s.mux.HandleFunc("GET /api/connectors/feishu/status", s.handleFeishuStatus)
+	s.mux.HandleFunc("POST /api/connectors/feishu/login", s.handleFeishuLogin)
+	s.mux.HandleFunc("POST /api/connectors/feishu/logout", s.handleFeishuLogout)
+	s.mux.HandleFunc("GET /api/connectors/feishu/spaces", s.handleFeishuSpaces)
+	s.mux.HandleFunc("GET /api/connectors/feishu/spaces/{space_id}/nodes", s.handleFeishuSpaceNodes)
+	s.mux.HandleFunc("GET /api/connectors/feishu/search", s.handleFeishuSearch)
+	s.mux.HandleFunc("POST /api/kbs/{kb_id}/import/feishu", s.handleImportFeishuDocs)
 
 	// Instant Full-Text Search
 	s.mux.HandleFunc("POST /api/kbs/{kb_id}/search", s.handleSearchKB)

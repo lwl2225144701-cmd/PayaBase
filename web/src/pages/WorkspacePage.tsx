@@ -11,6 +11,7 @@ import {
   Loader2,
   Moon,
   Pencil,
+  Plug2,
   Plus,
   Search,
   Settings,
@@ -20,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { connectorStatusDotClass } from "@/lib/feishu";
 import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 import type {
@@ -29,6 +31,7 @@ import type {
   Deliverable,
   DeliverableKind,
   DocumentItem,
+  FeishuStatus,
   KnowledgeBase,
   ModelView,
   ScopeMeta,
@@ -42,7 +45,10 @@ import {
   CitationPopover,
   type ActiveCitationAnchor,
 } from "@/components/CitationPopover";
+import { ConnectorsModal } from "@/components/ConnectorsModal";
 import { DeliverablePanel } from "@/components/DeliverableViews";
+import { FeishuImportModal } from "@/components/FeishuImportModal";
+import { FeishuLogo } from "@/components/FeishuLogo";
 import { SectionReaderDrawer, type SectionReaderTarget } from "@/components/SectionReaderDrawer";
 import { SettingsModal } from "@/components/SettingsModal";
 import { SourcesDrawer } from "@/components/SourcesDrawer";
@@ -140,8 +146,12 @@ export function WorkspacePage() {
   // Popovers, Drawers & Modals
   const [kbMenuOpen, setKbMenuOpen] = useState(false);
   const [kbSearchQuery, setKbSearchQuery] = useState("");
+  const [importMenuOpen, setImportMenuOpen] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [connectorsOpen, setConnectorsOpen] = useState(false);
+  const [feishuImportOpen, setFeishuImportOpen] = useState(false);
+  const [feishuStatus, setFeishuStatus] = useState<FeishuStatus | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [kbModalMode, setKbModalMode] = useState<"create" | "rename" | null>(null);
   const [kbFormName, setKbFormName] = useState("");
@@ -160,6 +170,7 @@ export function WorkspacePage() {
   const abortRef = useRef<AbortController | null>(null);
   const quickAddFileRef = useRef<HTMLInputElement>(null);
   const kbMenuRef = useRef<HTMLDivElement>(null);
+  const importMenuRef = useRef<HTMLDivElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
 
   const activeKB = useMemo(() => kbs.find((k) => k.id === activeKbId) ?? null, [kbs, activeKbId]);
@@ -197,6 +208,9 @@ export function WorkspacePage() {
       if (kbMenuRef.current && !kbMenuRef.current.contains(target)) {
         setKbMenuOpen(false);
         setKbSearchQuery("");
+      }
+      if (importMenuRef.current && !importMenuRef.current.contains(target)) {
+        setImportMenuOpen(false);
       }
       if (modelMenuRef.current && !modelMenuRef.current.contains(target)) setModelMenuOpen(false);
     };
@@ -237,9 +251,19 @@ export function WorkspacePage() {
     }
   }, [routeKbId, toast, t.errLoadKBs]);
 
+  const loadFeishuStatus = useCallback(async () => {
+    try {
+      const st = await api.getFeishuStatus();
+      setFeishuStatus(st);
+      return st;
+    } catch {
+      return null;
+    }
+  }, []);
+
   useEffect(() => {
-    void Promise.all([loadKBsAndConvs(), loadModels()]);
-  }, [loadKBsAndConvs, loadModels]);
+    void Promise.all([loadKBsAndConvs(), loadModels(), loadFeishuStatus()]);
+  }, [loadKBsAndConvs, loadModels, loadFeishuStatus]);
 
   // Sync URL param when user switches KB
   useEffect(() => {
@@ -514,6 +538,53 @@ export function WorkspacePage() {
       await Promise.all([loadDocsForKB(activeKbId), loadKBsAndConvs()]);
     } catch (err) {
       toast(err instanceof Error ? err.message : t.errDocDeleteFailed, "error");
+    }
+  };
+
+  const handleOpenFeishuImport = async () => {
+    setImportMenuOpen(false);
+    if (!activeKbId) return;
+    const latest = feishuStatus ?? (await loadFeishuStatus());
+    if (latest?.state !== "connected") {
+      toast(locale === "zh" ? "请先完成飞书授权登录" : "Please sign in to Feishu first", "info");
+      setSourcesOpen(false);
+      setConnectorsOpen(true);
+      return;
+    }
+    setSourcesOpen(false);
+    setConnectorsOpen(false);
+    setFeishuImportOpen(true);
+  };
+
+  const handleSyncFeishuDoc = async (doc: DocumentItem) => {
+    if (!activeKbId) return;
+    try {
+      const res = await api.syncFeishuDoc(activeKbId, doc.id);
+      if (res.unchanged) {
+        toast(
+          locale === "zh"
+            ? `已是最新${res.revision_id ? `（rev.${res.revision_id}）` : ""}`
+            : "Already up to date",
+          "info"
+        );
+      } else {
+        toast(
+          locale === "zh"
+            ? `已同步至${res.revision_id ? ` rev.${res.revision_id}` : "最新版本"}`
+            : `Synced${res.revision_id ? ` rev.${res.revision_id}` : ""}`,
+          "success"
+        );
+      }
+      await Promise.all([loadDocsForKB(activeKbId), loadKBsAndConvs()]);
+    } catch (err) {
+      toast(
+        err instanceof Error
+          ? err.message
+          : locale === "zh"
+            ? "同步飞书文档失败"
+            : "Failed to sync Feishu document",
+        "error"
+      );
     }
   };
 
@@ -1053,20 +1124,56 @@ export function WorkspacePage() {
                 </span>
               </button>
 
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => quickAddFileRef.current?.click()}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink disabled:opacity-50 dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
-                title={t.addDocTooltip}
-              >
-                {uploading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
-                ) : (
-                  <Plus className="h-3.5 w-3.5" />
+              <div ref={importMenuRef} className="relative">
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => {
+                    setKbMenuOpen(false);
+                    setImportMenuOpen((v) => !v);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink disabled:opacity-50 dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
+                  title={t.addDocTooltip}
+                >
+                  {uploading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">{t.addDoc}</span>
+                </button>
+
+                {importMenuOpen && (
+                  <div className="animate-pop-in ceramic-card absolute left-0 top-full z-40 mt-1.5 w-44 rounded-2xl p-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportMenuOpen(false);
+                        quickAddFileRef.current?.click();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs text-ink-secondary transition hover:bg-subtle hover:text-ink"
+                    >
+                      <Upload className="h-3.5 w-3.5 text-accent" />
+                      <span>{locale === "zh" ? "本地文件" : "Local Files"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenFeishuImport()}
+                      className="mt-0.5 flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-ink transition hover:bg-subtle"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <FeishuLogo className="h-3.5 w-3.5 shrink-0" />
+                        <span>{locale === "zh" ? "飞书知识库" : "Feishu Wiki"}</span>
+                      </span>
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${connectorStatusDotClass(
+                          feishuStatus?.state
+                        )}`}
+                      />
+                    </button>
+                  </div>
                 )}
-                <span className="hidden sm:inline">{t.addDoc}</span>
-              </button>
+              </div>
             </>
           )}
         </div>
@@ -1171,6 +1278,21 @@ export function WorkspacePage() {
             aria-label="调用记录"
           >
             <Activity className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setConnectorsOpen(true)}
+            className="relative rounded-lg p-1.5 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
+            title={locale === "zh" ? "连接器" : "Connectors"}
+            aria-label={locale === "zh" ? "连接器" : "Connectors"}
+          >
+            <Plug2 className="h-4 w-4" />
+            <span
+              className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${connectorStatusDotClass(
+                feishuStatus?.state
+              )} ring-2 ring-white dark:ring-[#141416]`}
+            />
           </button>
 
           <button
@@ -1348,15 +1470,25 @@ export function WorkspacePage() {
                 </div>
                 <h2 className="text-lg font-semibold text-ink">{t.emptyKBTitle(activeKB.name)}</h2>
                 <p className="mt-1.5 text-[13.5px] text-ink-secondary">{t.emptyKBDesc}</p>
-                <button
-                  type="button"
-                  disabled={uploading}
-                  onClick={() => quickAddFileRef.current?.click()}
-                  className="sapphire-enamel mt-6 inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-medium disabled:opacity-50"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>{uploading ? t.uploadingBtn : t.uploadMultiBtn}</span>
-                </button>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => quickAddFileRef.current?.click()}
+                    className="sapphire-enamel inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-medium disabled:opacity-50"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>{uploading ? t.uploadingBtn : t.uploadMultiBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenFeishuImport()}
+                    className="inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-medium text-ink transition hover:border-accent-border hover:bg-accent-soft/25 dark:bg-[#252529]"
+                  >
+                    <FeishuLogo className="h-4 w-4" />
+                    <span>{locale === "zh" ? "从飞书导入" : "Import from Feishu"}</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -1444,6 +1576,7 @@ export function WorkspacePage() {
           <CitationCard
             key={`${citationAnchor.citation.doc_id}-${citationAnchor.citation.marker}-${citationAnchor.instanceId}`}
             citation={citationAnchor.citation}
+            doc={docs.find((d) => d.id === citationAnchor.citation.doc_id)}
             onClose={() => setCitationAnchor(null)}
             onOpenSection={handleOpenSectionFromCitation}
             className="animate-pop-in"
@@ -1454,6 +1587,9 @@ export function WorkspacePage() {
       {/* Narrower screens (< 1500px) or Deliverable views fall back to anchored floating Popover */}
       <CitationPopover
         anchor={useRightMarginCitation ? null : citationAnchor}
+        doc={
+          citationAnchor ? docs.find((d) => d.id === citationAnchor.citation.doc_id) : undefined
+        }
         onClose={() => setCitationAnchor(null)}
         onOpenSection={handleOpenSectionFromCitation}
       />
@@ -1476,14 +1612,38 @@ export function WorkspacePage() {
           docs={docs}
           scopedDocIds={scopedDocIds}
           uploading={uploading}
+          feishuState={feishuStatus?.state}
           onClose={() => setSourcesOpen(false)}
           onChangeScope={handleChangeScope}
           onUploadFiles={handleUploadFiles}
+          onOpenFeishuImport={() => void handleOpenFeishuImport()}
+          onSyncDoc={handleSyncFeishuDoc}
           onDeleteDoc={handleDeleteDoc}
           onRetryDoc={handleRetryDoc}
           onPreviewSection={(docId, title, secNo) => {
             setSourcesOpen(false);
             handlePreviewDoc(docId, title, secNo);
+          }}
+        />
+      )}
+
+      <ConnectorsModal
+        open={connectorsOpen}
+        feishuStatus={feishuStatus}
+        onClose={() => setConnectorsOpen(false)}
+        onStatusUpdated={(next) => setFeishuStatus(next)}
+      />
+
+      {activeKB && (
+        <FeishuImportModal
+          open={feishuImportOpen}
+          kbId={activeKB.id}
+          kbName={activeKB.name}
+          onClose={() => setFeishuImportOpen(false)}
+          onImported={async () => {
+            setFeishuImportOpen(false);
+            await Promise.all([loadDocsForKB(activeKB.id), loadKBsAndConvs()]);
+            setSourcesOpen(true);
           }}
         />
       )}

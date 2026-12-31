@@ -679,8 +679,14 @@ func (s *Server) handleGetDocAsset(w http.ResponseWriter, r *http.Request) {
 	assetPath := filepath.Join(s.cfg.FilesDir, kbID, docID+"_assets", rawName)
 	data, err := os.ReadFile(assetPath)
 	if errors.Is(err, os.ErrNotExist) {
-		writeError(w, http.StatusNotFound, "图片资源不存在")
-		return
+		// Also support connector-localized assets stored under data/files/<kb_id>/<doc_id>/assets/.
+		altPath := filepath.Join(s.cfg.FilesDir, kbID, docID, "assets", rawName)
+		data, err = os.ReadFile(altPath)
+		if errors.Is(err, os.ErrNotExist) {
+			writeError(w, http.StatusNotFound, "图片资源不存在")
+			return
+		}
+		assetPath = altPath
 	}
 	if err != nil {
 		s.logger.Error("read doc asset failed", "path", assetPath, "err", err)
@@ -758,6 +764,7 @@ func (s *Server) handleDeleteDoc(w http.ResponseWriter, r *http.Request) {
 		_ = os.Remove(filePath)
 	}
 	_ = os.RemoveAll(filepath.Join(s.cfg.FilesDir, kbID, docID+"_assets"))
+	_ = os.RemoveAll(filepath.Join(s.cfg.FilesDir, kbID, docID))
 	writeData(w, http.StatusOK, map[string]string{"deleted": docID})
 }
 

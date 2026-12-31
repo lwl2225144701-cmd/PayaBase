@@ -114,6 +114,9 @@ func runMigrations(sqlDB *sql.DB) error {
 		{"parse_progress", `ALTER TABLE documents ADD COLUMN parse_progress TEXT NOT NULL DEFAULT ''`},
 		{"parse_error", `ALTER TABLE documents ADD COLUMN parse_error TEXT NOT NULL DEFAULT ''`},
 		{"parse_engine", `ALTER TABLE documents ADD COLUMN parse_engine TEXT NOT NULL DEFAULT ''`},
+		{"source_type", `ALTER TABLE documents ADD COLUMN source_type TEXT NOT NULL DEFAULT 'upload'`},
+		{"source_uri", `ALTER TABLE documents ADD COLUMN source_uri TEXT NOT NULL DEFAULT ''`},
+		{"source_meta_json", `ALTER TABLE documents ADD COLUMN source_meta_json TEXT NOT NULL DEFAULT '{}'`},
 	}
 	for _, m := range docMigrations {
 		if !docCols[m.col] {
@@ -121,6 +124,9 @@ func runMigrations(sqlDB *sql.DB) error {
 				return err
 			}
 		}
+	}
+	if _, err := sqlDB.Exec(`CREATE INDEX IF NOT EXISTS idx_documents_kb_source ON documents(kb_id, source_uri)`); err != nil {
+		return err
 	}
 	return nil
 }

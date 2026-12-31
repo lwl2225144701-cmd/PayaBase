@@ -3,6 +3,7 @@ import type {
   ChatStreamCallbacks,
   Citation,
   ConnectionTestResult,
+  ConnectorInfo,
   Conversation,
   Deliverable,
   DeliverableKind,
@@ -12,6 +13,13 @@ import type {
   DocumentItem,
   EvalDataset,
   EvalRun,
+  FeishuImportItemPayload,
+  FeishuImportResponse,
+  FeishuLoginSession,
+  FeishuNode,
+  FeishuSpace,
+  FeishuStatus,
+  FeishuSyncResponse,
   KnowledgeBase,
   ModelFormPayload,
   ModelView,
@@ -279,6 +287,47 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ query, limit, doc_id: docId }),
     }),
+
+  // ===== Connectors & Feishu Knowledge Base Import =====
+  listConnectors: () => request<ConnectorInfo[]>("/api/connectors"),
+  getFeishuStatus: (sessionId = "") => {
+    const qs = sessionId.trim() ? `?session_id=${encodeURIComponent(sessionId.trim())}` : "";
+    return request<FeishuStatus>(`/api/connectors/feishu/status${qs}`);
+  },
+  startFeishuLogin: () =>
+    request<FeishuLoginSession>("/api/connectors/feishu/login", { method: "POST" }),
+  logoutFeishu: () =>
+    request<{ logged_out: boolean }>("/api/connectors/feishu/logout", { method: "POST" }),
+  listFeishuSpaces: () => request<FeishuSpace[]>("/api/connectors/feishu/spaces"),
+  listFeishuSpaceNodes: (
+    spaceId: string,
+    opts?: { kbId?: string; spaceName?: string; parentNodeToken?: string }
+  ) => {
+    const q = new URLSearchParams();
+    if (opts?.kbId) q.set("kb_id", opts.kbId);
+    if (opts?.spaceName) q.set("space_name", opts.spaceName);
+    if (opts?.parentNodeToken) q.set("parent_node_token", opts.parentNodeToken);
+    const suffix = q.toString();
+    return request<FeishuNode[]>(
+      `/api/connectors/feishu/spaces/${encodeURIComponent(spaceId)}/nodes${suffix ? `?${suffix}` : ""}`
+    );
+  },
+  searchFeishuDocs: (query: string, kbId = "") => {
+    const q = new URLSearchParams();
+    q.set("q", query);
+    if (kbId) q.set("kb_id", kbId);
+    return request<FeishuNode[]>(`/api/connectors/feishu/search?${q.toString()}`);
+  },
+  importFeishuDocs: (kbId: string, items: FeishuImportItemPayload[]) =>
+    request<FeishuImportResponse>(`/api/kbs/${encodeURIComponent(kbId)}/import/feishu`, {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    }),
+  syncFeishuDoc: (kbId: string, docId: string) =>
+    request<FeishuSyncResponse>(
+      `/api/kbs/${encodeURIComponent(kbId)}/docs/${encodeURIComponent(docId)}/sync`,
+      { method: "POST" }
+    ),
 
   // ===== Studio Deliverables =====
   listDeliverables: (kbId: string, docIds?: string[]) => {

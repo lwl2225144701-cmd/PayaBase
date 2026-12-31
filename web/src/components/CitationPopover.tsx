@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, X } from "lucide-react";
+import { ArrowRight, ExternalLink, X } from "lucide-react";
+import { parseFeishuSourceMeta } from "@/lib/feishu";
 import { useI18n } from "@/lib/i18n";
 import { leafHeading, prepareCitationSnippet } from "@/lib/snippet";
-import type { Citation } from "@/types";
+import type { Citation, DocumentItem } from "@/types";
+import { FeishuLogo } from "./FeishuLogo";
 import { MarkdownView } from "./MarkdownView";
 
 export interface ActiveCitationAnchor {
@@ -20,6 +22,7 @@ export interface ActiveCitationAnchor {
 
 interface CitationCardProps {
   citation: Citation;
+  doc?: DocumentItem;
   onClose?: () => void;
   onOpenSection: (citation: Citation) => void;
   className?: string;
@@ -31,11 +34,12 @@ interface CitationCardProps {
  */
 export function CitationCard({
   citation,
+  doc,
   onClose,
   onOpenSection,
   className = "",
 }: CitationCardProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
 
   const cleanedSnippet = useMemo(
     () => prepareCitationSnippet(citation.snippet, citation.heading),
@@ -43,6 +47,8 @@ export function CitationCard({
   );
 
   const sectionLabel = useMemo(() => leafHeading(citation.heading), [citation]);
+  const isFeishu = doc?.source_type === "feishu";
+  const feishuMeta = useMemo(() => (isFeishu ? parseFeishuSourceMeta(doc) : null), [isFeishu, doc]);
 
   const lineBadge =
     citation.start_line > 0
@@ -53,10 +59,16 @@ export function CitationCard({
     <div className={`ceramic-card overflow-hidden rounded-[16px] ${className}`}>
       {/* Ceramic Band Header */}
       <div className="flex items-center justify-between gap-2 border-b border-line/70 bg-[#F7F9FD] px-4 py-2.5 dark:border-white/[0.08] dark:bg-[#1C1C20]">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           <span className="sapphire-enamel shrink-0 rounded-[6px] px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight">
             {citation.marker}
           </span>
+          {isFeishu && (
+            <span className="feishu-badge inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold leading-none">
+              <FeishuLogo className="h-2.5 w-2.5" />
+              FEISHU
+            </span>
+          )}
           <span
             className="truncate text-[12.5px] font-semibold text-ink"
             title={citation.doc_title}
@@ -106,7 +118,19 @@ export function CitationCard({
             <span>{t.openSection}</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
-          <span className="font-mono text-[10.5px] text-ink-muted">{t.ftsDirectCite}</span>
+          {isFeishu && feishuMeta?.web_url ? (
+            <a
+              href={feishuMeta.web_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[11.5px] text-ink-secondary transition hover:text-accent"
+            >
+              <span>{locale === "zh" ? "飞书原文" : "Feishu Doc"}</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          ) : (
+            <span className="font-mono text-[10.5px] text-ink-muted">{t.ftsDirectCite}</span>
+          )}
         </div>
       </div>
     </div>
@@ -115,11 +139,12 @@ export function CitationCard({
 
 interface CitationPopoverProps {
   anchor: ActiveCitationAnchor | null;
+  doc?: DocumentItem;
   onClose: () => void;
   onOpenSection: (citation: Citation) => void;
 }
 
-export function CitationPopover({ anchor, onClose, onOpenSection }: CitationPopoverProps) {
+export function CitationPopover({ anchor, doc, onClose, onOpenSection }: CitationPopoverProps) {
   const { t } = useI18n();
   const cardRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number }>({
@@ -183,6 +208,7 @@ export function CitationPopover({ anchor, onClose, onOpenSection }: CitationPopo
     >
       <CitationCard
         citation={anchor.citation}
+        doc={doc}
         onClose={onClose}
         onOpenSection={onOpenSection}
       />

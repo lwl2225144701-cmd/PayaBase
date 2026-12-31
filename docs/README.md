@@ -5,6 +5,8 @@
 ## 1. 主工作台与产品形态（`docs/product/`）
 - [product-redesign.md](./product/product-redesign.md)：PayaBase 轻量化知识工作台最终定稿规范（陶瓷雪白 + 深海宝石蓝釉面视觉令牌、精密原生字体栈、三段式滚动架构与 `[Sn]` 侧翼核查交互）
 - [workspace-ui-demo.html](./product/workspace-ui-demo.html)：主工作台最终定稿样式模版（浏览器直接打开即可对照像素级光影、字体、欢迎态/对话态与 `[S1]–[S3]` 浮窗交互）
+- [feishu-connector.md](./product/feishu-connector.md)：内置连接器中心与飞书知识库导入设计方案（复用本机 `lark-cli`、增量同步数据模型、API 路由与前端交互规范）
+- [feishu-connector-ui-demo.html](./product/feishu-connector-ui-demo.html)：连接器中心与飞书导入交互原型（支持浅色/深色双主题、3 种连接态切换、知识空间树导入与知识源抽屉联动）
 - `product/assets/`：最终定稿 UI 效果图
   - [payabase-ui-welcome.jpg](./product/assets/payabase-ui-welcome.jpg)（欢迎态 · 居中输入舱与交付物快捷卡）
   - [payabase-ui-chat.jpg](./product/assets/payabase-ui-chat.jpg)（对话态 · 无框正文与右侧 `[S2]` 原文核查浮窗）

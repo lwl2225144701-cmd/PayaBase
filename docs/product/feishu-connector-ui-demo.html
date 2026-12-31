@@ -1,0 +1,1434 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PayaBase · 飞书连接器交互原型</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: ['selector', '[data-theme="dark"]'],
+      theme: {
+        extend: {
+          colors: {
+            canvas: 'rgb(var(--bg-canvas) / <alpha-value>)',
+            surface: 'rgb(var(--bg-surface) / <alpha-value>)',
+            subtle: 'rgb(var(--bg-subtle) / <alpha-value>)',
+            ink: {
+              DEFAULT: 'rgb(var(--text-primary) / <alpha-value>)',
+              secondary: 'rgb(var(--text-secondary) / <alpha-value>)',
+              muted: 'rgb(var(--text-muted) / <alpha-value>)',
+            },
+            line: {
+              DEFAULT: 'rgb(var(--border-subtle) / <alpha-value>)',
+              strong: 'rgb(var(--border-strong) / <alpha-value>)',
+            },
+            accent: {
+              DEFAULT: 'rgb(var(--accent) / <alpha-value>)',
+              hover: 'rgb(var(--accent-hover) / <alpha-value>)',
+              fg: 'rgb(var(--accent-fg) / <alpha-value>)',
+              soft: 'rgb(var(--accent-soft) / <alpha-value>)',
+              border: 'rgb(var(--accent-border) / <alpha-value>)',
+            },
+            aligned: {
+              DEFAULT: 'rgb(var(--status-aligned) / <alpha-value>)',
+              soft: 'rgb(var(--status-aligned-soft) / <alpha-value>)',
+              border: 'rgb(var(--status-aligned-border) / <alpha-value>)',
+            },
+            conflict: {
+              DEFAULT: 'rgb(var(--status-conflict) / <alpha-value>)',
+              soft: 'rgb(var(--status-conflict-soft) / <alpha-value>)',
+              border: 'rgb(var(--status-conflict-border) / <alpha-value>)',
+            },
+            warn: {
+              DEFAULT: 'rgb(var(--status-warn) / <alpha-value>)',
+              soft: 'rgb(var(--status-warn-soft) / <alpha-value>)',
+              border: 'rgb(var(--status-warn-border) / <alpha-value>)',
+            },
+          },
+          fontFamily: {
+            sans: ['"Inter"', '-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"PingFang SC"', '"Hiragino Sans GB"', '"Microsoft YaHei"', 'sans-serif'],
+            mono: ['"JetBrains Mono"', '"SF Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root,
+    [data-theme="light"] {
+      color-scheme: light;
+      --bg-canvas: 247 249 252;
+      --bg-surface: 255 255 255;
+      --bg-subtle: 241 245 250;
+      --text-primary: 15 23 42;
+      --text-secondary: 100 116 139;
+      --text-muted: 148 163 184;
+      --border-subtle: 220 227 238;
+      --border-strong: 203 213 225;
+      --accent: 30 58 138;
+      --accent-hover: 22 43 102;
+      --accent-fg: 255 255 255;
+      --accent-soft: 239 243 249;
+      --accent-border: 203 216 238;
+      --status-conflict: 220 38 38;
+      --status-conflict-soft: 254 242 242;
+      --status-conflict-border: 254 202 202;
+      --status-aligned: 16 185 129;
+      --status-aligned-soft: 236 253 245;
+      --status-aligned-border: 167 243 208;
+      --status-warn: 180 83 9;
+      --status-warn-soft: 255 251 235;
+      --status-warn-border: 253 230 138;
+    }
+
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --bg-canvas: 20 20 22;
+      --bg-surface: 20 20 22;
+      --bg-subtle: 28 28 32;
+      --text-primary: 244 244 245;
+      --text-secondary: 142 142 147;
+      --text-muted: 142 142 147;
+      --border-subtle: 39 39 42;
+      --border-strong: 56 56 62;
+      --accent: 112 150 248;
+      --accent-hover: 135 168 252;
+      --accent-fg: 255 255 255;
+      --accent-soft: 34 40 56;
+      --accent-border: 59 99 214;
+      --status-conflict: 248 113 113;
+      --status-conflict-soft: 45 24 26;
+      --status-conflict-border: 92 38 42;
+      --status-aligned: 52 211 153;
+      --status-aligned-soft: 22 42 35;
+      --status-aligned-border: 36 82 65;
+      --status-warn: 251 191 36;
+      --status-warn-soft: 46 37 20;
+      --status-warn-border: 92 72 34;
+    }
+
+    * { border-color: rgb(var(--border-subtle)); }
+    body {
+      background-color: rgb(var(--bg-surface));
+      color: rgb(var(--text-primary));
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .ceramic-canvas { background: radial-gradient(ellipse 85% 55% at 50% 0%, #F1F5FC 0%, #F7F9FC 38%, #FFFFFF 100%); }
+    [data-theme="dark"] .ceramic-canvas { background: #141416; }
+
+    .topbar-glass {
+      background: rgba(248, 250, 253, 0.82);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+    }
+    [data-theme="dark"] .topbar-glass {
+      background: rgba(20, 20, 22, 0.85);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .sapphire-enamel {
+      background: linear-gradient(180deg, #284CB0 0%, #162B66 100%);
+      color: #FFFFFF;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 3px 10px rgba(22, 43, 102, 0.24), 0 1px 2px rgba(15, 23, 42, 0.14);
+      transition: transform 0.15s ease, filter 0.15s ease;
+    }
+    .sapphire-enamel:hover { filter: brightness(1.07); }
+    .sapphire-enamel:active { transform: scale(0.97); }
+    [data-theme="dark"] .sapphire-enamel {
+      background: linear-gradient(180deg, #3B63D6 0%, #2544A0 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 3px 12px rgba(24, 44, 112, 0.45);
+    }
+
+    .recessed-track {
+      background: rgba(235, 240, 247, 0.85);
+      box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.065), 0 1px 0 rgba(255, 255, 255, 0.9);
+      border: 1px solid rgba(15, 23, 42, 0.05);
+    }
+    [data-theme="dark"] .recessed-track {
+      background: #1A1A1E;
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .mode-tab-active {
+      background: #FFFFFF;
+      color: #0F172A;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 1px rgba(15, 23, 42, 0.04), inset 0 1px 0 #FFFFFF;
+    }
+    [data-theme="dark"] .mode-tab-active {
+      background: #28282E;
+      color: #F4F4F5;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.4);
+    }
+
+    .ceramic-card {
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid #DCE3EE;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 24px rgba(15, 23, 42, 0.05), 0 20px 44px rgba(30, 58, 138, 0.035);
+    }
+    [data-theme="dark"] .ceramic-card {
+      background: #1C1C20;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 12px 32px rgba(0, 0, 0, 0.48);
+    }
+
+    .input-capsule {
+      background: #FFFFFF;
+      border: 1px solid #D8E1EE;
+      box-shadow: 0 0 0 4px rgba(30, 58, 138, 0.028), inset 0 1px 0 #FFFFFF, 0 2px 6px rgba(15, 23, 42, 0.04), 0 12px 32px rgba(15, 23, 42, 0.06);
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .input-capsule:focus-within {
+      border-color: rgba(30, 58, 138, 0.35);
+      box-shadow: 0 0 0 4px rgba(30, 58, 138, 0.06), 0 4px 12px rgba(15, 23, 42, 0.05), 0 16px 36px rgba(30, 58, 138, 0.07);
+    }
+    [data-theme="dark"] .input-capsule {
+      background: #1C1C20;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 20px rgba(0, 0, 0, 0.36);
+    }
+
+    .cite-pill {
+      background: #EFF3F9;
+      color: #334155;
+      border: 1px solid rgba(15, 23, 42, 0.06);
+      transition: all 0.15s ease;
+    }
+    .cite-pill:hover { background: #E2EAF6; color: #1E3A8A; }
+    .cite-pill-active {
+      background: linear-gradient(180deg, #284CB0 0%, #162B66 100%);
+      color: #FFFFFF;
+      border: 1px solid transparent;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 6px rgba(22, 43, 102, 0.28);
+    }
+    [data-theme="dark"] .cite-pill {
+      background: #252529;
+      color: #D4D4D8;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .highlight-quote {
+      background: linear-gradient(90deg, rgba(235, 243, 255, 0.92) 0%, rgba(241, 246, 255, 0.55) 100%);
+      border-left: 2.5px solid #1E3A8A;
+    }
+    [data-theme="dark"] .highlight-quote {
+      background: rgba(59, 99, 214, 0.12);
+      border-left: 2.5px solid #3B63D6;
+    }
+
+    .feishu-badge {
+      background: rgba(20, 184, 166, 0.10);
+      color: #0F766E;
+      border-color: rgba(20, 184, 166, 0.26);
+    }
+    [data-theme="dark"] .feishu-badge {
+      background: rgba(45, 212, 191, 0.12);
+      color: #2DD4BF;
+      border-color: rgba(45, 212, 191, 0.24);
+    }
+
+    .search-hl {
+      background: rgba(59, 130, 246, 0.14);
+      color: rgb(var(--accent));
+      border-radius: 3px;
+      padding: 0 2px;
+      font-weight: 600;
+    }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(4px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-pop-in { animation: popIn 0.14s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+    .scrollbar-thin { scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, 0.45) transparent; }
+    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.45); border-radius: 999px; }
+  </style>
+</head>
+<body class="ceramic-canvas flex h-screen flex-col overflow-hidden text-ink">
+
+  <!-- Reusable Official-Style Feishu Wing SVG Symbol -->
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none">
+    <defs>
+      <linearGradient id="fs-top" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#00D6B9" />
+        <stop offset="100%" stop-color="#14B8A6" />
+      </linearGradient>
+      <linearGradient id="fs-bot" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#3370FF" />
+        <stop offset="100%" stop-color="#1D4ED8" />
+      </linearGradient>
+      <symbol id="feishu-logo" viewBox="0 0 32 32">
+        <path d="M5.5 6.5L19.8 11.2C21.1 11.6 21.8 13.0 21.2 14.3L17.6 21.8C15.5 17.8 11.4 13.6 5.5 11.0V6.5Z" fill="url(#fs-top)" />
+        <path d="M5.5 11.0C11.4 13.6 15.5 17.8 17.6 21.8L26.5 17.2C24.4 23.0 19.2 26.5 13.4 26.5C9.4 26.5 6.6 24.4 5.5 21.6V11.0Z" fill="url(#fs-bot)" />
+        <path d="M12.6 16.0L21.2 14.3L17.6 21.8C16.2 19.4 14.5 17.4 12.6 16.0Z" fill="#0F4C81" fill-opacity="0.28" />
+      </symbol>
+    </defs>
+  </svg>
+
+  <!-- ==================== 1. Top Bar ==================== -->
+  <header class="topbar-glass z-30 flex h-12 shrink-0 items-center justify-between gap-2 px-4 md:px-6">
+    <div class="flex min-w-0 flex-1 items-center gap-1.5">
+      <div class="flex shrink-0 items-center gap-2 pr-0.5">
+        <span class="sapphire-enamel inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px]" aria-hidden="true">
+          <svg class="h-[54%] w-[54%]" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L3.5 7v10L12 22l8.5-5V7L12 2z"></path>
+            <path d="M12 22V12"></path>
+            <path d="M20.5 7L12 12 3.5 7"></path>
+          </svg>
+        </span>
+        <span class="hidden text-[15px] font-semibold tracking-[-0.02em] text-ink md:inline">PayaBase</span>
+      </div>
+
+      <span class="hidden select-none text-[14px] text-[#CBD5E1] dark:text-white/20 md:inline">/</span>
+
+      <div class="relative min-w-0 max-w-[260px] shrink">
+        <button id="kb-switcher-btn" type="button" class="flex w-full min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[13px] font-medium text-ink transition hover:bg-ink/[0.045] dark:hover:bg-white/[0.06]">
+          <span id="active-kb-name" class="min-w-0 truncate">AI Agent 架构与工程专题 (2026)</span>
+          <i data-lucide="chevron-down" class="h-3.5 w-3.5 shrink-0 text-ink-muted"></i>
+        </button>
+        <div id="kb-dropdown" class="animate-pop-in ceramic-card absolute left-0 top-full z-40 mt-1.5 hidden w-64 rounded-2xl p-1.5">
+          <button type="button" data-kb="AI Agent 架构与工程专题 (2026)" class="kb-opt flex w-full items-center justify-between rounded-xl bg-accent-soft px-2.5 py-2 text-left text-xs font-semibold text-accent">
+            <span class="truncate">AI Agent 架构与工程专题 (2026)</span>
+            <i data-lucide="check" class="h-3.5 w-3.5 shrink-0"></i>
+          </button>
+          <button type="button" data-kb="PayaBase 研发文档库" class="kb-opt mt-0.5 flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs text-ink-secondary hover:bg-subtle hover:text-ink">
+            <span class="truncate">PayaBase 研发文档库</span>
+          </button>
+        </div>
+      </div>
+
+      <button id="open-sources-btn" type="button" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[13px] text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06]">
+        <span id="topbar-doc-count">6 篇资料</span>
+      </button>
+
+      <div class="relative">
+        <button id="quick-import-btn" type="button" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06]">
+          <i data-lucide="plus" class="h-3.5 w-3.5"></i>
+          <span class="hidden sm:inline">导入</span>
+        </button>
+        <div id="quick-import-menu" class="animate-pop-in ceramic-card absolute left-0 top-full z-40 mt-1.5 hidden w-44 rounded-2xl p-1.5">
+          <button id="menu-upload-local" type="button" class="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs text-ink-secondary transition hover:bg-subtle hover:text-ink">
+            <i data-lucide="upload" class="h-3.5 w-3.5 text-accent"></i>
+            <span>本地文件</span>
+          </button>
+          <button id="menu-import-feishu" type="button" class="mt-0.5 flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-ink transition hover:bg-subtle">
+            <span class="inline-flex items-center gap-2">
+              <svg viewBox="0 0 32 32" class="h-3.5 w-3.5"><use href="#feishu-logo" /></svg>
+              <span>飞书知识库</span>
+            </span>
+            <span id="menu-feishu-dot" class="h-1.5 w-1.5 rounded-full bg-aligned"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="flex shrink-0 items-center gap-1">
+      <button id="model-pill-btn" type="button" class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06]">
+        <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-aligned"></span>
+        <span class="font-mono text-[12.5px]">opengo</span>
+        <i data-lucide="chevron-down" class="h-3 w-3 text-ink-muted"></i>
+      </button>
+      <button id="eval-stub-btn" type="button" title="调用记录" class="rounded-lg p-1.5 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06]">
+        <i data-lucide="activity" class="h-4 w-4"></i>
+      </button>
+      <button id="open-connectors-btn" type="button" title="连接器" class="relative rounded-lg p-1.5 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06]">
+        <i data-lucide="plug-2" class="h-4 w-4"></i>
+        <span id="topbar-connector-dot" class="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-aligned ring-2 ring-white dark:ring-[#141416]"></span>
+      </button>
+      <button id="lang-stub-btn" type="button" class="inline-flex h-7 min-w-[28px] items-center justify-center rounded-lg px-1.5 text-[12px] font-medium text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06]">EN</button>
+      <button id="theme-toggle-btn" type="button" title="切换主题" class="rounded-lg p-1.5 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06]">
+        <i id="theme-icon" data-lucide="moon" class="h-4 w-4"></i>
+      </button>
+      <button id="settings-stub-btn" type="button" title="设置" class="rounded-lg p-1.5 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06]">
+        <i data-lucide="settings" class="h-4 w-4"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== 2. Sub-Nav ==================== -->
+  <div class="z-20 flex shrink-0 items-center justify-between gap-3 px-4 py-2 md:px-6">
+    <div class="hidden w-[180px] shrink-0 lg:block"></div>
+    <nav class="recessed-track scrollbar-thin inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-[12px] p-[3px]">
+      <button type="button" data-studio-tab="ask" class="studio-tab mode-tab-active inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] px-3.5 py-1.5 text-[13px] font-medium transition">问答</button>
+      <button type="button" data-studio-tab="brief" class="studio-tab inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] px-3.5 py-1.5 text-[13px] font-medium text-ink-secondary transition hover:text-ink">一页综述</button>
+      <button type="button" data-studio-tab="rules" class="studio-tab inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] px-3.5 py-1.5 text-[13px] font-medium text-ink-secondary transition hover:text-ink">规则速查</button>
+      <button type="button" data-studio-tab="conflict" class="studio-tab inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] px-3.5 py-1.5 text-[13px] font-medium text-ink-secondary transition hover:text-ink">
+        <span class="h-1.5 w-1.5 rounded-full bg-aligned"></span>
+        <span>冲突对比</span>
+      </button>
+      <button type="button" data-studio-tab="cards" class="studio-tab inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] px-3.5 py-1.5 text-[13px] font-medium text-ink-secondary transition hover:text-ink">核查闪卡</button>
+    </nav>
+    <div class="flex shrink-0 items-center justify-end gap-1 lg:w-[180px]">
+      <button id="history-stub-btn" type="button" class="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink dark:text-ink-secondary dark:hover:bg-white/[0.06]">
+        <span class="hidden sm:inline">历史 (3)</span>
+        <i data-lucide="chevron-down" class="h-3.5 w-3.5 text-ink-muted"></i>
+      </button>
+      <button id="new-chat-btn" type="button" class="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] font-medium text-ink transition hover:bg-ink/[0.045] dark:hover:bg-white/[0.06]">
+        <span class="hidden sm:inline">+ 新对话</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== 3. Main Viewport ==================== -->
+  <main class="scrollbar-thin flex-1 overflow-y-auto px-6 pb-24 pt-10 sm:pt-12">
+    <!-- Welcome State -->
+    <div id="welcome-view" class="mx-auto w-full max-w-[680px]">
+      <div class="mb-7 text-center">
+        <div id="hero-kb-meta" class="mb-2.5 font-mono text-[12px] text-ink-secondary">SQLite FTS5 · 6 篇资料 · 40 章节 · 1.4 万字就绪</div>
+        <h1 id="hero-kb-title" class="text-[26px] font-semibold tracking-[-0.022em] text-ink sm:text-[29px]">AI Agent 架构与工程专题 (2026)</h1>
+      </div>
+
+      <!-- Clean Input Capsule (1:1 Original PayaBase) -->
+      <form id="ask-form" class="input-capsule mb-5 rounded-[18px] px-4 pb-3 pt-3.5">
+        <textarea id="ask-input" rows="2" placeholder="向当前知识库提问，输入 @ 限定文档..." class="w-full resize-none bg-transparent text-[14.5px] leading-relaxed text-ink outline-none placeholder:text-ink-muted"></textarea>
+        <div class="mt-2 flex items-center justify-between gap-2">
+          <div class="relative flex items-center gap-1.5">
+            <button id="capsule-sources-btn" type="button" class="inline-flex items-center gap-1.5 rounded-lg border border-line bg-subtle/50 px-2.5 py-1 text-[12px] font-medium text-ink-secondary transition hover:border-accent-border hover:text-ink dark:bg-[#252529]">
+              <span class="font-mono text-ink-muted">@</span>
+              <span id="capsule-scope-label">全部 6 篇</span>
+              <i data-lucide="chevron-down" class="h-3 w-3 text-ink-muted"></i>
+            </button>
+
+            <div id="at-scope-popover" class="animate-pop-in ceramic-card absolute bottom-full left-0 z-40 mb-2 hidden w-72 rounded-2xl p-2">
+              <div class="mb-1 flex items-center justify-between px-2 py-1 text-[11px] font-medium text-ink-muted">
+                <span>资料范围</span>
+                <button id="at-scope-all-btn" type="button" class="text-accent hover:underline">全选</button>
+              </div>
+              <div id="at-scope-list" class="scrollbar-thin max-h-52 space-y-0.5 overflow-y-auto"></div>
+            </div>
+          </div>
+
+          <button type="submit" aria-label="发送" class="sapphire-enamel flex h-8 w-8 items-center justify-center rounded-full">
+            <i data-lucide="arrow-up" class="h-4 w-4"></i>
+          </button>
+        </div>
+      </form>
+
+      <!-- Two Ceramic Cards -->
+      <div class="mb-6 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+        <button type="button" data-quick-card="conflict" class="ceramic-card group flex items-center justify-between gap-3 rounded-[16px] p-4 text-left transition hover:border-accent/30">
+          <div class="min-w-0">
+            <div class="mb-1 flex items-center gap-2 text-[14px] font-semibold text-ink">
+              <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-aligned"></span>
+              <span>冲突对比</span>
+            </div>
+            <div class="truncate text-[12.5px] text-ink-secondary">已发现 3 处架构差异</div>
+          </div>
+          <i data-lucide="arrow-right" class="h-4 w-4 shrink-0 text-ink-muted transition group-hover:translate-x-0.5 group-hover:text-accent"></i>
+        </button>
+
+        <button type="button" data-quick-card="brief" class="ceramic-card group flex items-center justify-between gap-3 rounded-[16px] p-4 text-left transition hover:border-accent/30">
+          <div class="min-w-0">
+            <div class="mb-1 flex items-center gap-2 text-[14px] font-semibold text-ink">
+              <i data-lucide="file-text" class="h-3.5 w-3.5 shrink-0 text-ink-secondary"></i>
+              <span>一页综述</span>
+            </div>
+            <div id="brief-card-sub" class="truncate text-[12.5px] text-ink-secondary">提炼 6 篇核心脉络</div>
+          </div>
+          <i data-lucide="arrow-right" class="h-4 w-4 shrink-0 text-ink-muted transition group-hover:translate-x-0.5 group-hover:text-accent"></i>
+        </button>
+      </div>
+
+      <!-- Three Starter Questions -->
+      <div class="divide-y divide-line/70 border-y border-line/70">
+        <button type="button" data-starter-q="对比本地文档和已导入的飞书架构规划，FTS5 检索方案有什么变化？" class="starter-q-btn group flex w-full items-center justify-between gap-4 px-1 py-3.5 text-left text-[14px] text-[#1E293B] transition hover:bg-ink/[0.02] hover:text-ink dark:text-[#D4D4D8] dark:hover:bg-white/[0.03]">
+          <span class="min-w-0 flex-1">对比本地文档和已导入的飞书架构规划，FTS5 检索方案有什么变化？</span>
+          <i data-lucide="arrow-up-right" class="h-4 w-4 shrink-0 text-ink-muted transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-accent"></i>
+        </button>
+        <button type="button" data-starter-q="对比 LangGraph 与 OpenAI Agents SDK 的状态持久化差异" class="starter-q-btn group flex w-full items-center justify-between gap-4 px-1 py-3.5 text-left text-[14px] text-[#1E293B] transition hover:bg-ink/[0.02] hover:text-ink dark:text-[#D4D4D8] dark:hover:bg-white/[0.03]">
+          <span class="min-w-0 flex-1">对比 LangGraph 与 OpenAI Agents SDK 的状态持久化差异</span>
+          <i data-lucide="arrow-up-right" class="h-4 w-4 shrink-0 text-ink-muted transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-accent"></i>
+        </button>
+        <button type="button" data-starter-q="汇总当前知识库中关于上下文评估与 OWASP 安全的关键指标" class="starter-q-btn group flex w-full items-center justify-between gap-4 px-1 py-3.5 text-left text-[14px] text-[#1E293B] transition hover:bg-ink/[0.02] hover:text-ink dark:text-[#D4D4D8] dark:hover:bg-white/[0.03]">
+          <span class="min-w-0 flex-1">汇总当前知识库中关于上下文评估与 OWASP 安全的关键指标</span>
+          <i data-lucide="arrow-up-right" class="h-4 w-4 shrink-0 text-ink-muted transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-accent"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- ==================== Active Chat View ==================== -->
+    <div id="chat-view" class="mx-auto hidden max-w-[1120px] grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,740px)_310px] lg:justify-center">
+      <div class="space-y-5">
+        <div class="flex justify-end">
+          <div id="chat-user-bubble" class="max-w-[85%] rounded-[16px] rounded-tr-[6px] border border-ink/[0.06] bg-subtle px-4 py-2.5 text-[14.5px] leading-[1.6] text-ink dark:border-white/[0.08] dark:bg-[#1C1C20]">
+            对比本地文档和已导入的飞书架构规划，FTS5 检索方案有什么变化？
+          </div>
+        </div>
+
+        <article class="space-y-3">
+          <div>
+            <button id="toggle-trace-btn" type="button" class="inline-flex items-center gap-1.5 text-[12px] text-ink-muted transition hover:text-ink">
+              <span>已检索 6 篇资料 · 14ms</span>
+              <i id="trace-chevron" data-lucide="chevron-down" class="h-3.5 w-3.5 transition-transform"></i>
+            </button>
+            <div id="trace-detail-box" class="animate-pop-in mt-2 hidden space-y-1 rounded-xl border border-line bg-subtle/40 p-3 font-mono text-[11px] text-ink-secondary dark:bg-[#1C1C20]">
+              <div class="flex items-center justify-between gap-2">
+                <span class="truncate">search_kb("FTS5 检索 飞书 增量同步")</span>
+                <span class="shrink-0 text-aligned">命中 2 篇 · 14ms</span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="truncate">read_section → S1 (本地 MD), S2 (飞书已导入)</span>
+                <span class="shrink-0 text-ink-muted">4ms</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-3 text-[14.5px] leading-[1.75] text-ink">
+            <p>对比知识库内已有文档与已导入的飞书文档，主要变化集中在两处：</p>
+            <ul class="list-disc space-y-2 pl-5">
+              <li>
+                <strong>检索基线</strong>
+                <button type="button" data-cite-key="S1" class="chat-cite-pill cite-pill mx-1 inline-flex items-center rounded-[5px] px-1.5 py-[2px] font-mono text-[10.5px] font-medium">S1</button>：
+                继续沿用纯 SQLite FTS5 + 8,000 字内整库直读，不引入外部向量库。
+              </li>
+              <li>
+                <strong>飞书文档入库</strong>
+                <button type="button" data-cite-key="S2" class="chat-cite-pill cite-pill-active mx-1 inline-flex items-center rounded-[5px] px-1.5 py-[2px] font-mono text-[10.5px] font-medium">S2</button>：
+                连接飞书后直接浏览知识库按需勾选导入，后续仅在版本号变化时增量更新。
+              </li>
+            </ul>
+          </div>
+
+          <div class="flex items-center gap-2 pt-1 text-ink-muted">
+            <button id="copy-answer-btn" type="button" class="rounded-md p-1.5 hover:bg-subtle hover:text-ink" title="复制">
+              <i data-lucide="copy" class="h-3.5 w-3.5"></i>
+            </button>
+            <button type="button" data-cite-key="S1" class="chat-cite-pill cite-pill rounded-[5px] px-1.5 py-[3px] font-mono text-[10.5px] font-medium">S1</button>
+            <button type="button" data-cite-key="S2" class="chat-cite-pill cite-pill-active rounded-[5px] px-1.5 py-[3px] font-mono text-[10.5px] font-medium">S2</button>
+          </div>
+        </article>
+
+        <!-- Clean Follow-up Capsule -->
+        <form id="chat-followup-form" class="input-capsule mt-6 rounded-[18px] px-4 pb-3 pt-3">
+          <textarea id="chat-followup-input" rows="2" placeholder="继续追问..." class="w-full resize-none bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-muted"></textarea>
+          <div class="mt-1.5 flex items-center justify-between gap-2">
+            <button id="chat-scope-btn" type="button" class="inline-flex items-center gap-1.5 rounded-lg border border-line bg-subtle/50 px-2.5 py-1 text-[12px] font-medium text-ink-secondary hover:text-ink dark:bg-[#252529]">
+              <span class="font-mono text-ink-muted">@</span>
+              <span id="chat-scope-label">全部 6 篇</span>
+              <i data-lucide="chevron-down" class="h-3 w-3 text-ink-muted"></i>
+            </button>
+            <button type="submit" aria-label="发送" class="sapphire-enamel flex h-8 w-8 items-center justify-center rounded-full">
+              <i data-lucide="arrow-up" class="h-4 w-4"></i>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Right Floating Citation Card -->
+      <aside id="right-citation-card" class="ceramic-card animate-pop-in sticky top-4 rounded-2xl p-4">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span id="cit-card-marker" class="sapphire-enamel rounded-[5px] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold">S2</span>
+              <span id="cit-card-source-badge" class="feishu-badge inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold">
+                <svg viewBox="0 0 32 32" class="h-2.5 w-2.5"><use href="#feishu-logo" /></svg>FEISHU
+              </span>
+              <span id="cit-card-lines" class="font-mono text-[11px] text-ink-muted">L12–L28</span>
+            </div>
+            <div id="cit-card-title" class="mt-1.5 truncate text-[13px] font-semibold text-ink">飞书连接器与本机 CLI 复用方案</div>
+            <div id="cit-card-section" class="mt-0.5 text-[11.5px] text-ink-muted">§ 1. 按需导入与增量更新</div>
+          </div>
+          <button id="close-cit-card-btn" type="button" class="rounded-lg p-1 text-ink-muted hover:bg-subtle hover:text-ink">
+            <i data-lucide="x" class="h-3.5 w-3.5"></i>
+          </button>
+        </div>
+
+        <div id="cit-card-quote" class="highlight-quote mt-3 rounded-r-lg px-3 py-2.5 text-[12.5px] leading-relaxed text-ink">
+          复用本机飞书登录态，连上后直接列出个人知识库按需勾选导入，后续仅在版本号变化时增量更新。
+        </div>
+
+        <div class="mt-3.5 flex items-center justify-between gap-2 border-t border-line pt-3 text-xs">
+          <button id="cit-open-reader-btn" type="button" class="font-medium text-accent hover:underline">查看原文 →</button>
+          <a id="cit-open-feishu-link" href="https://my.feishu.cn/wiki/wikcnFeishuDesign01" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[11.5px] text-ink-secondary hover:text-accent">
+            <span>飞书原文</span>
+            <i data-lucide="external-link" class="h-3 w-3"></i>
+          </a>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- ==================== 4. MODAL: Connectors (Ultra-Clean) ==================== -->
+  <div id="connectors-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]">
+    <div class="animate-pop-in flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl dark:bg-[#1C1C20]">
+      <div class="flex items-center justify-between border-b border-line px-5 py-3.5">
+        <h2 class="text-[15px] font-semibold text-ink">连接器</h2>
+        <div class="flex items-center gap-1">
+          <button id="connectors-refresh-btn" type="button" title="刷新状态" class="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink">
+            <i data-lucide="refresh-cw" class="h-4 w-4"></i>
+          </button>
+          <button id="close-connectors-btn" type="button" aria-label="关闭" class="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink">
+            <i data-lucide="x" class="h-4 w-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="flex min-h-[300px] flex-1 flex-col overflow-hidden sm:flex-row">
+        <aside class="w-full shrink-0 border-b border-line bg-subtle/35 p-2.5 sm:w-44 sm:border-b-0 sm:border-r dark:bg-[#141416]">
+          <div class="space-y-1">
+            <button type="button" data-connector-id="feishu" class="connector-nav-item flex w-full items-center justify-between rounded-xl bg-accent-soft px-3 py-2 text-left text-xs font-semibold text-accent transition">
+              <span class="flex items-center gap-2">
+                <svg viewBox="0 0 32 32" class="h-4 w-4"><use href="#feishu-logo" /></svg>
+                <span>飞书</span>
+              </span>
+              <span id="nav-feishu-dot" class="h-1.5 w-1.5 rounded-full bg-aligned"></span>
+            </button>
+            <button type="button" data-connector-id="notion" class="connector-nav-item flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-ink-secondary transition hover:bg-subtle hover:text-ink">
+              <span class="flex items-center gap-2">
+                <span class="flex h-4 w-4 items-center justify-center rounded border border-line bg-surface font-serif text-[10px] font-bold text-ink dark:bg-[#252529]">N</span>
+                <span>Notion</span>
+              </span>
+              <span class="text-[10.5px] text-ink-muted">规划中</span>
+            </button>
+          </div>
+        </aside>
+
+        <section id="connector-detail-pane" class="scrollbar-thin flex-1 overflow-y-auto p-5"></section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 5. MODAL: Feishu Knowledge Spaces First + Instant Search ==================== -->
+  <div id="feishu-import-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]">
+    <div class="animate-pop-in flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl dark:bg-[#1C1C20]">
+      <div class="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+        <div class="flex min-w-0 items-center gap-2">
+          <svg viewBox="0 0 32 32" class="h-5 w-5 shrink-0"><use href="#feishu-logo" /></svg>
+          <h2 class="shrink-0 text-[15px] font-semibold text-ink">从飞书导入</h2>
+          <span class="hidden text-xs text-ink-muted sm:inline">→</span>
+          <span id="import-target-kb" class="hidden truncate text-xs text-ink-secondary sm:inline">AI Agent 架构与工程专题 (2026)</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <div class="relative w-44 sm:w-52">
+            <i data-lucide="search" class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"></i>
+            <input id="feishu-global-search-input" type="text" placeholder="搜索飞书文档..." class="w-full rounded-lg border border-line bg-subtle/40 py-1.5 pl-8 pr-3 text-xs text-ink outline-none focus:border-accent focus:bg-surface dark:bg-[#141416]" />
+          </div>
+          <button id="close-import-btn" type="button" class="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink">
+            <i data-lucide="x" class="h-4 w-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Unified Wiki Spaces Browser (Left: My Feishu Spaces, Right: Docs or Search Results) -->
+      <div class="flex min-h-[340px] flex-1 flex-col overflow-hidden sm:flex-row">
+        <aside class="w-full shrink-0 border-b border-line bg-subtle/30 p-2.5 sm:w-48 sm:border-b-0 sm:border-r dark:bg-[#141416]">
+          <div class="mb-1.5 px-2.5 text-[11px] font-medium text-ink-muted">我的飞书知识库</div>
+          <div id="feishu-spaces-list" class="space-y-1"></div>
+        </aside>
+        <div class="scrollbar-thin flex-1 overflow-y-auto p-3.5">
+          <div id="feishu-list-header" class="mb-2 hidden items-center justify-between px-1 text-[11px] text-ink-muted">
+            <span id="feishu-list-header-text"></span>
+            <button id="clear-feishu-search-btn" type="button" class="text-accent hover:underline">清除</button>
+          </div>
+          <div id="feishu-nodes-list" class="space-y-1.5"></div>
+        </div>
+      </div>
+
+      <div id="import-progress-bar" class="hidden border-t border-accent-border bg-accent-soft/50 px-5 py-2.5">
+        <div class="flex items-center justify-between text-xs font-medium text-accent">
+          <span class="inline-flex items-center gap-2">
+            <i data-lucide="loader-2" class="h-3.5 w-3.5 animate-spin"></i>
+            <span id="import-progress-text">正在导入...</span>
+          </span>
+          <span id="import-progress-pct" class="font-mono">45%</span>
+        </div>
+        <div class="mt-1.5 h-[3px] w-full overflow-hidden rounded-full bg-accent/15">
+          <div id="import-progress-fill" class="h-full rounded-full bg-accent transition-all duration-300" style="width: 45%"></div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between border-t border-line px-5 py-3">
+        <div id="import-selection-summary" class="text-xs text-ink-secondary">已选 <strong class="text-ink">1</strong> 篇</div>
+        <div class="flex items-center gap-2">
+          <button id="cancel-import-btn" type="button" class="rounded-xl border border-line px-3.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-subtle">取消</button>
+          <button id="confirm-import-btn" type="button" class="sapphire-enamel rounded-xl px-4 py-1.5 text-xs font-semibold disabled:opacity-45">导入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 6. DRAWER: Sources ==================== -->
+  <div id="sources-drawer-backdrop" class="fixed inset-0 z-50 hidden justify-start bg-black/25 backdrop-blur-[1px]">
+    <aside class="flex h-full w-full max-w-md flex-col border-r border-line bg-surface shadow-2xl dark:bg-[#1C1C20]">
+      <div class="flex items-center justify-between border-b border-line px-5 py-3.5">
+        <div class="flex items-center gap-2">
+          <h2 class="text-[15px] font-semibold text-ink">知识源</h2>
+          <span id="drawer-scope-badge" class="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">全部 6 篇</span>
+        </div>
+        <button id="close-sources-btn" type="button" class="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink">
+          <i data-lucide="x" class="h-4 w-4"></i>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 border-b border-line px-5 py-3">
+        <button id="drawer-local-upload-btn" type="button" class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-line-strong bg-subtle/40 px-3 py-2 text-xs font-medium text-ink-secondary transition hover:border-accent hover:text-accent">
+          <i data-lucide="upload" class="h-3.5 w-3.5"></i>
+          <span>上传文件</span>
+        </button>
+        <button id="drawer-feishu-import-btn" type="button" class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-ink transition hover:border-accent-border hover:bg-accent-soft/25 dark:bg-[#141416]">
+          <svg viewBox="0 0 32 32" class="h-3.5 w-3.5"><use href="#feishu-logo" /></svg>
+          <span>飞书导入</span>
+          <span id="drawer-feishu-dot" class="h-1.5 w-1.5 rounded-full bg-aligned"></span>
+        </button>
+      </div>
+
+      <div id="drawer-docs-list" class="scrollbar-thin flex-1 space-y-1.5 overflow-y-auto px-4 py-3"></div>
+    </aside>
+  </div>
+
+  <!-- ==================== 7. DRAWER: Reader ==================== -->
+  <div id="reader-drawer-backdrop" class="fixed inset-0 z-50 hidden justify-end bg-black/25 backdrop-blur-[1px]">
+    <aside class="flex h-full w-full max-w-xl flex-col border-l border-line bg-surface shadow-2xl dark:bg-[#1C1C20]">
+      <div class="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span id="reader-type-badge" class="feishu-badge shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold">FEISHU</span>
+            <h3 id="reader-doc-title" class="truncate text-[14.5px] font-semibold text-ink">文档标题</h3>
+          </div>
+          <p id="reader-doc-meta" class="mt-0.5 text-[11.5px] text-ink-muted">研发架构文档 · 今天 00:12</p>
+        </div>
+        <div class="flex shrink-0 items-center gap-1.5">
+          <a id="reader-feishu-link" href="https://open.feishu.cn" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-accent transition hover:bg-accent-soft dark:bg-[#252529]">
+            <span>飞书原文</span>
+            <i data-lucide="external-link" class="h-3 w-3"></i>
+          </a>
+          <button id="close-reader-btn" type="button" class="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink">
+            <i data-lucide="x" class="h-4 w-4"></i>
+          </button>
+        </div>
+      </div>
+      <div id="reader-content" class="scrollbar-thin flex-1 space-y-4 overflow-y-auto p-6 text-[13.5px] leading-relaxed text-ink"></div>
+    </aside>
+  </div>
+
+  <!-- ==================== 8. Compact Prototype Navigator ==================== -->
+  <div class="fixed bottom-4 left-1/2 z-[60] flex -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-2xl border border-line bg-surface/95 px-2.5 py-1.5 text-[11.5px] shadow-xl backdrop-blur-md dark:bg-[#1C1C20]/95">
+    <button type="button" data-view-jump="workspace" class="jump-btn rounded-lg bg-accent-soft px-2.5 py-1 font-medium text-accent">首页</button>
+    <button type="button" data-view-jump="chat" class="jump-btn rounded-lg px-2.5 py-1 text-ink-secondary hover:bg-subtle">对话</button>
+    <button type="button" data-view-jump="connectors" class="jump-btn rounded-lg px-2.5 py-1 text-ink-secondary hover:bg-subtle">连接器</button>
+    <button type="button" data-view-jump="import-wiki" class="jump-btn rounded-lg px-2.5 py-1 text-ink-secondary hover:bg-subtle">飞书导入</button>
+    <button type="button" data-view-jump="sources" class="jump-btn rounded-lg px-2.5 py-1 text-ink-secondary hover:bg-subtle">知识源</button>
+    <span class="mx-1 h-3.5 w-[1px] bg-line"></span>
+    <button type="button" data-sim-state="connected" class="sim-state-btn rounded-lg bg-aligned-soft px-2 py-1 font-medium text-aligned">● 已连接</button>
+    <button type="button" data-sim-state="logged_out" class="sim-state-btn rounded-lg px-2 py-1 text-ink-secondary hover:bg-subtle">○ 未登录</button>
+    <button type="button" data-sim-state="not_installed" class="sim-state-btn rounded-lg px-2 py-1 text-ink-secondary hover:bg-subtle">△ 未装CLI</button>
+  </div>
+
+  <div id="toast-container" class="pointer-events-none fixed left-1/2 top-14 z-[70] flex -translate-x-1/2 flex-col items-center gap-2"></div>
+
+  <script>
+    (function () {
+      const CITATIONS = {
+        S1: {
+          marker: 'S1',
+          isFeishu: false,
+          docId: 'doc-1',
+          title: '01-langgraph-state-persistence.md',
+          section: '§ 1.2 SQLite FTS5 基线',
+          lines: 'L24–L39',
+          webUrl: '',
+          quote: '本地知识库采用单二进制 SQLite FTS5 索引；总字数 ≤ 8,000 时整库直读，超出后走 BM25 检索。'
+        },
+        S2: {
+          marker: 'S2',
+          isFeishu: true,
+          docId: 'doc-feishu-1',
+          title: '飞书连接器与本机 CLI 复用方案',
+          section: '§ 1. 按需导入与增量更新',
+          lines: 'L12–L28',
+          webUrl: 'https://my.feishu.cn/wiki/wikcnFeishuDesign01',
+          quote: '复用本机飞书登录态，连上后直接列出个人知识库按需勾选导入，后续仅在版本号变化时增量更新。'
+        }
+      };
+
+      const FEISHU_CATALOG = [
+        {
+          id: 'fs-1', title: 'PayaBase 2027 Q1 架构规划', type: 'WIKI', spaceId: 'sp-arch', spaceName: '研发架构文档',
+          openedAt: '10 分钟前', chars: 4680, sections: 8, imported: false, hasUpdate: false,
+          webUrl: 'https://my.feishu.cn/wiki/wikcnRoadmap2027',
+          preview: '## 1. 架构规划\n\n核心资料按需从飞书导入本地 SQLite FTS5，保障毫秒级检索与冲突对比。'
+        },
+        {
+          id: 'fs-2', title: 'SQLite FTS5 中文分词与 BM25 调优笔记', type: 'DOCX', spaceId: 'sp-arch', spaceName: '研发架构文档',
+          openedAt: '昨天 19:40', chars: 4280, sections: 9, imported: false, hasUpdate: false,
+          webUrl: 'https://my.feishu.cn/wiki/wikcnFTS5Tuning02',
+          preview: '## 中文分词策略\n\n在 > 8000 字知识库中验证 BM25 召回排序效果。'
+        },
+        {
+          id: 'fs-3', title: '飞书连接器与本机 CLI 复用方案', type: 'WIKI', spaceId: 'sp-arch', spaceName: '研发架构文档',
+          openedAt: '今天 00:12', chars: 1850, sections: 5, imported: true, hasUpdate: true,
+          webUrl: 'https://my.feishu.cn/wiki/wikcnFeishuDesign01',
+          preview: '## 1. 按需导入与增量更新\n\n复用本机飞书登录态，连上后直接列出个人知识库按需勾选导入，后续仅在版本号变化时增量更新。'
+        },
+        {
+          id: 'fs-4', title: 'Agent 检索召回与引用忠实度评测集', type: 'SHEET', spaceId: 'sp-eval', spaceName: '产品与评测',
+          openedAt: '2 天前', chars: 3120, sections: 6, imported: false, hasUpdate: false,
+          webUrl: 'https://my.feishu.cn/sheets/shtcnEvalSet2027',
+          preview: '## 评测集\n\n包含 45 道多文档问答评测题与标准引用标注。'
+        },
+        {
+          id: 'fs-5', title: 'Go 并发模式与 Context 超时控制速查', type: 'DOCX', spaceId: 'sp-notes', spaceName: '个人学习笔记',
+          openedAt: '4 天前', chars: 3400, sections: 8, imported: false, hasUpdate: false,
+          webUrl: 'https://my.feishu.cn/wiki/wikcnGoCtx05',
+          preview: '## Context 超时控制\n\n外部子进程统一使用 exec.CommandContext 绑定超时。'
+        }
+      ];
+
+      const state = {
+        theme: 'light',
+        activeKB: 'AI Agent 架构与工程专题 (2026)',
+        feishuState: 'connected',
+        authUrlVisible: false,
+        activeConnectorId: 'feishu',
+        activeSpaceId: 'sp-arch',
+        feishuQuery: '',
+        activeCiteKey: 'S2',
+        selectedIds: new Set(['fs-1']),
+        docs: [
+          { id: 'doc-1', title: '01-langgraph-state-persistence.md', fileType: 'MD', sourceType: 'upload', sections: 8, chars: 2840, size: '9.2 KB', checked: true, preview: '## 1.2 SQLite FTS5 基线\n\n本地知识库采用单二进制 SQLite FTS5 索引；总字数 ≤ 8,000 时整库直读，超出后走 BM25 检索。' },
+          { id: 'doc-2', title: '02-openai-agents-sdk-guide.md', fileType: 'MD', sourceType: 'upload', sections: 6, chars: 2150, size: '7.4 KB', checked: true, preview: '## Handoff\n\n通过轻量级 Agent 编排实现多步任务流转。' },
+          { id: 'doc-3', title: '03-google-a2a-protocol.md', fileType: 'MD', sourceType: 'upload', sections: 7, chars: 2490, size: '8.1 KB', checked: true, preview: '## A2A 协议\n\n负责跨智能体异步协作。' },
+          { id: 'doc-4', title: '04-owasp-llm-top10-2025.pdf', fileType: 'PDF', sourceType: 'upload', sections: 9, chars: 3120, size: '1.8 MB', checked: true, preview: '## 安全边界\n\n针对检索增强系统的安全检查项。' },
+          { id: 'doc-5', title: '05-context-eval-metrics.docx', fileType: 'DOCX', sourceType: 'upload', sections: 5, chars: 1680, size: '92 KB', checked: true, preview: '## 评估指标\n\n端到端问答评测的核心指标体系。' },
+          {
+            id: 'doc-feishu-1', title: '飞书连接器与本机 CLI 复用方案', fileType: 'FEISHU', sourceType: 'feishu',
+            spaceName: '研发架构文档', webUrl: 'https://my.feishu.cn/wiki/wikcnFeishuDesign01',
+            revisionId: 42, syncedAt: '今天 00:12', sections: 5, chars: 1850, size: 'rev.42', checked: true,
+            preview: '## 1. 按需导入与增量更新\n\n复用本机飞书登录态，连上后直接列出个人知识库按需勾选导入，后续仅在版本号变化时增量更新。'
+          }
+        ],
+        spaces: [
+          { id: 'sp-arch', name: '研发架构文档' },
+          { id: 'sp-eval', name: '产品与评测' },
+          { id: 'sp-notes', name: '个人学习笔记' }
+        ]
+      };
+
+      function showToast(msg, type = 'info') {
+        const box = document.getElementById('toast-container');
+        const el = document.createElement('div');
+        const tone = type === 'success' ? 'border-aligned-border bg-aligned-soft text-aligned' : 'border-line bg-surface text-ink dark:bg-[#252529]';
+        el.className = `animate-pop-in pointer-events-auto rounded-xl border px-3.5 py-2 text-xs font-medium shadow-lg ${tone}`;
+        el.textContent = msg;
+        box.appendChild(el);
+        setTimeout(() => el.remove(), 2200);
+      }
+
+      function refreshIcons() { if (window.lucide) window.lucide.createIcons(); }
+
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+        } else fallbackCopy(text);
+      }
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); } catch (_) {}
+        ta.remove();
+      }
+
+      function highlightMatch(text, kw) {
+        if (!kw) return text;
+        const safe = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return text.replace(new RegExp(`(${safe})`, 'gi'), '<span class="search-hl">$1</span>');
+      }
+
+      function syncGlobalUI() {
+        const total = state.docs.length;
+        const checkedCount = state.docs.filter(d => d.checked).length;
+        const totalSections = state.docs.reduce((s, d) => s + d.sections, 0);
+        const totalChars = state.docs.reduce((s, d) => s + d.chars, 0);
+        const charsText = totalChars >= 10000 ? `${(totalChars / 10000).toFixed(1)} 万字` : `${totalChars.toLocaleString()} 字`;
+
+        document.getElementById('topbar-doc-count').textContent = `${total} 篇资料`;
+        document.getElementById('hero-kb-meta').textContent = `SQLite FTS5 · ${total} 篇资料 · ${totalSections} 章节 · ${charsText}就绪`;
+        document.getElementById('hero-kb-title').textContent = state.activeKB;
+        document.getElementById('active-kb-name').textContent = state.activeKB;
+        document.getElementById('import-target-kb').textContent = state.activeKB;
+        document.getElementById('brief-card-sub').textContent = `提炼 ${total} 篇核心脉络`;
+        const scopeTxt = checkedCount === total ? `全部 ${total} 篇` : `已选 ${checkedCount}/${total} 篇`;
+        document.getElementById('capsule-scope-label').textContent = scopeTxt;
+        document.getElementById('chat-scope-label').textContent = scopeTxt;
+        document.getElementById('drawer-scope-badge').textContent = scopeTxt;
+
+        const dotColor = state.feishuState === 'connected' ? 'bg-aligned' : state.feishuState === 'logged_out' ? 'bg-warn' : 'bg-ink-muted';
+        document.getElementById('topbar-connector-dot').className = `absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${dotColor} ring-2 ring-white dark:ring-[#141416]`;
+        document.getElementById('nav-feishu-dot').className = `h-1.5 w-1.5 rounded-full ${dotColor}`;
+        document.getElementById('menu-feishu-dot').className = `h-1.5 w-1.5 rounded-full ${dotColor}`;
+        document.getElementById('drawer-feishu-dot').className = `h-1.5 w-1.5 rounded-full ${dotColor}`;
+
+        document.querySelectorAll('.sim-state-btn').forEach(btn => {
+          const s = btn.getAttribute('data-sim-state');
+          btn.className = s === state.feishuState
+            ? (s === 'connected' ? 'sim-state-btn rounded-lg bg-aligned-soft px-2 py-1 font-medium text-aligned'
+              : s === 'logged_out' ? 'sim-state-btn rounded-lg bg-warn-soft px-2 py-1 font-medium text-warn'
+              : 'sim-state-btn rounded-lg bg-accent-soft px-2 py-1 font-medium text-accent')
+            : 'sim-state-btn rounded-lg px-2 py-1 text-ink-secondary hover:bg-subtle';
+        });
+      }
+
+      function highlightJumpBtn(activeName) {
+        document.querySelectorAll('.jump-btn').forEach(btn => {
+          const active = btn.getAttribute('data-view-jump') === activeName;
+          btn.className = active
+            ? 'jump-btn rounded-lg bg-accent-soft px-2.5 py-1 font-medium text-accent'
+            : 'jump-btn rounded-lg px-2.5 py-1 text-ink-secondary hover:bg-subtle';
+        });
+      }
+
+      function renderAtScopeList() {
+        const box = document.getElementById('at-scope-list');
+        box.innerHTML = state.docs.map(d => `
+          <label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-subtle">
+            <input type="checkbox" data-at-doc="${d.id}" ${d.checked ? 'checked' : ''} class="at-doc-cb h-3.5 w-3.5 rounded accent-[#1E3A8A]" />
+            ${d.sourceType === 'feishu' ? '<svg viewBox="0 0 32 32" class="h-3.5 w-3.5 shrink-0"><use href="#feishu-logo" /></svg>' : '<i data-lucide="file-text" class="h-3.5 w-3.5 shrink-0 text-ink-muted"></i>'}
+            <span class="truncate text-ink">${d.title}</span>
+          </label>`).join('');
+        box.querySelectorAll('.at-doc-cb').forEach(cb => cb.addEventListener('change', () => {
+          const doc = state.docs.find(x => x.id === cb.getAttribute('data-at-doc'));
+          if (doc) { doc.checked = cb.checked; syncGlobalUI(); }
+        }));
+        refreshIcons();
+      }
+
+      function renderConnectorDetail() {
+        const pane = document.getElementById('connector-detail-pane');
+        if (state.activeConnectorId !== 'feishu') {
+          pane.innerHTML = `
+            <div class="flex h-full items-center justify-center py-12 text-xs text-ink-muted">
+              Notion · 规划中
+            </div>`;
+          return;
+        }
+
+        const statusBadge = state.feishuState === 'connected'
+          ? '<span class="inline-flex items-center gap-1 rounded-full bg-aligned-soft px-2 py-0.5 text-[11px] font-medium text-aligned"><span class="h-1.5 w-1.5 rounded-full bg-aligned"></span>已连接</span>'
+          : state.feishuState === 'logged_out'
+            ? '<span class="inline-flex items-center gap-1 rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn"><span class="h-1.5 w-1.5 rounded-full bg-warn"></span>未登录</span>'
+            : '<span class="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-ink-muted">未安装 CLI</span>';
+
+        let bodyHtml = '';
+        if (state.feishuState === 'connected') {
+          bodyHtml = `
+            <div class="rounded-xl border border-line bg-subtle/35 p-4 dark:bg-[#141416]">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div class="text-xs font-semibold text-ink">账号：陆</div>
+                  <div class="mt-1 font-mono text-[11px] text-ink-muted">cli_aa035b2e19f8dbdf · 本机 lark-cli</div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button id="feishu-recheck-btn" type="button" class="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink-secondary hover:text-ink dark:bg-[#252529]">重新检测</button>
+                  <button id="feishu-logout-btn" type="button" class="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink-secondary hover:border-conflict-border hover:bg-conflict-soft hover:text-conflict dark:bg-[#252529]">退出</button>
+                </div>
+              </div>
+            </div>`;
+        } else if (state.feishuState === 'logged_out') {
+          bodyHtml = `
+            <div class="rounded-xl border border-warn-border/80 bg-warn-soft/35 p-4 dark:bg-[#231E15]">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="text-xs font-medium text-ink">未登录飞书账号</div>
+                <button id="feishu-start-login-btn" type="button" class="sapphire-enamel inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold">
+                  <i data-lucide="external-link" class="h-3.5 w-3.5"></i>
+                  <span>授权登录</span>
+                </button>
+              </div>
+              ${state.authUrlVisible ? `
+                <div class="animate-pop-in mt-3 rounded-xl border border-accent-border bg-surface p-3 dark:bg-[#1C1C20]">
+                  <div class="flex items-center justify-between text-xs text-accent">
+                    <span class="inline-flex items-center gap-1.5"><i data-lucide="loader-2" class="h-3.5 w-3.5 animate-spin"></i>等待授权</span>
+                    <span class="font-mono text-[11px] text-ink-muted">PB8K-492M</span>
+                  </div>
+                  <div class="mt-2 flex items-center justify-between gap-2 rounded-lg border border-line bg-subtle/50 px-2.5 py-1.5 font-mono text-[11px] text-ink dark:bg-[#141416]">
+                    <span class="truncate">https://open.feishu.cn/page/cli?user_code=PB8K-492M</span>
+                    <button id="copy-auth-url-btn" type="button" class="shrink-0 font-sans text-accent hover:underline">复制</button>
+                  </div>
+                  <div class="mt-2.5 flex justify-end">
+                    <button id="sim-complete-login-btn" type="button" class="rounded-lg bg-aligned px-3 py-1 text-xs font-semibold text-white">模拟完成</button>
+                  </div>
+                </div>` : ''}
+            </div>`;
+        } else {
+          bodyHtml = `
+            <div class="rounded-xl border border-line bg-subtle/35 p-4 dark:bg-[#141416]">
+              <div class="text-xs font-medium text-ink">未检测到本机 lark-cli</div>
+              <div class="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2 font-mono text-xs text-ink dark:bg-[#1C1C20]">
+                <span class="truncate">npx @larksuite/cli@latest install</span>
+                <button id="copy-install-cmd-btn" type="button" class="shrink-0 rounded-lg border border-line px-2 py-0.5 font-sans text-[11px] text-ink-secondary hover:text-ink">复制</button>
+              </div>
+              <div class="mt-3 flex justify-end">
+                <button id="sim-installed-recheck-btn" type="button" class="sapphire-enamel rounded-xl px-3.5 py-1.5 text-xs font-semibold">重新检测</button>
+              </div>
+            </div>`;
+        }
+
+        pane.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <span class="flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-surface shadow-sm dark:bg-[#252529]">
+                <svg viewBox="0 0 32 32" class="h-6 w-6"><use href="#feishu-logo" /></svg>
+              </span>
+              <div class="flex items-center gap-2">
+                <h3 class="text-[15px] font-semibold text-ink">飞书</h3>
+                ${statusBadge}
+              </div>
+            </div>
+            <button id="feishu-open-import-from-modal" type="button" ${state.feishuState !== 'connected' ? 'disabled' : ''} class="sapphire-enamel rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40">
+              从飞书导入
+            </button>
+          </div>
+          <div class="mt-5">${bodyHtml}</div>`;
+
+        const openImp = document.getElementById('feishu-open-import-from-modal');
+        if (openImp) openImp.addEventListener('click', openImportModal);
+        const recheck = document.getElementById('feishu-recheck-btn');
+        if (recheck) recheck.addEventListener('click', () => showToast('连接正常（陆）', 'success'));
+        const logout = document.getElementById('feishu-logout-btn');
+        if (logout) logout.addEventListener('click', () => { state.feishuState = 'logged_out'; state.authUrlVisible = false; syncGlobalUI(); renderConnectorDetail(); showToast('已退出登录'); });
+        const startLogin = document.getElementById('feishu-start-login-btn');
+        if (startLogin) startLogin.addEventListener('click', () => { state.authUrlVisible = true; renderConnectorDetail(); });
+        const copyUrl = document.getElementById('copy-auth-url-btn');
+        if (copyUrl) copyUrl.addEventListener('click', () => { copyText('https://open.feishu.cn/page/cli?user_code=PB8K-492M'); showToast('已复制授权链接', 'success'); });
+        const simDone = document.getElementById('sim-complete-login-btn');
+        if (simDone) simDone.addEventListener('click', () => { state.feishuState = 'connected'; state.authUrlVisible = false; syncGlobalUI(); renderConnectorDetail(); showToast('已连接飞书（陆）', 'success'); });
+        const copyCmd = document.getElementById('copy-install-cmd-btn');
+        if (copyCmd) copyCmd.addEventListener('click', () => { copyText('npx @larksuite/cli@latest install'); showToast('已复制安装命令', 'success'); });
+        const simInst = document.getElementById('sim-installed-recheck-btn');
+        if (simInst) simInst.addEventListener('click', () => { state.feishuState = 'logged_out'; syncGlobalUI(); renderConnectorDetail(); showToast('已检测到 CLI，请授权登录', 'success'); });
+        refreshIcons();
+      }
+
+      function renderItemRow(item, q = '', showSpace = false) {
+        const checked = state.selectedIds.has(item.id);
+        const statusTag = item.imported
+          ? (item.hasUpdate ? '<span class="rounded-full bg-warn-soft px-2 py-0.5 text-[10px] font-medium text-warn">有更新</span>' : '<span class="rounded-full bg-aligned-soft px-2 py-0.5 text-[10px] font-medium text-aligned">已同步</span>')
+          : '<span class="rounded-full bg-subtle px-2 py-0.5 text-[10px] text-ink-muted dark:bg-[#252529]">未导入</span>';
+        const subMeta = showSpace ? `${item.spaceName} · ${item.openedAt}` : `${item.openedAt} · ${item.chars.toLocaleString()} 字`;
+        return `
+          <label class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition ${checked ? 'border-accent-border bg-accent-soft/25' : 'border-line/70 bg-surface hover:bg-subtle/40 dark:bg-[#141416]'}">
+            <div class="flex min-w-0 items-center gap-2.5">
+              <input type="checkbox" data-fs-id="${item.id}" ${checked ? 'checked' : ''} class="fs-item-cb h-4 w-4 rounded accent-[#1E3A8A]" />
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="feishu-badge shrink-0 rounded border px-1 py-0.2 font-mono text-[9.5px] font-semibold">${item.type}</span>
+                  <span class="truncate text-xs font-medium text-ink">${highlightMatch(item.title, q)}</span>
+                </div>
+                <div class="mt-0.5 text-[11px] text-ink-muted">${subMeta}</div>
+              </div>
+            </div>
+            <div class="shrink-0">${statusTag}</div>
+          </label>`;
+      }
+
+      function renderImportModal() {
+        const q = state.feishuQuery.trim();
+        const spacesEl = document.getElementById('feishu-spaces-list');
+        spacesEl.innerHTML = state.spaces.map(sp => {
+          const count = FEISHU_CATALOG.filter(x => x.spaceId === sp.id).length;
+          const active = !q && sp.id === state.activeSpaceId;
+          return `
+            <button type="button" data-space-id="${sp.id}" class="space-btn flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition ${active ? 'bg-accent-soft font-semibold text-accent' : 'text-ink-secondary hover:bg-subtle hover:text-ink'}">
+              <span class="truncate">${sp.name}</span>
+              <span class="font-mono text-[10.5px] opacity-70">${count}</span>
+            </button>`;
+        }).join('');
+        spacesEl.querySelectorAll('.space-btn').forEach(btn => btn.addEventListener('click', () => {
+          state.activeSpaceId = btn.getAttribute('data-space-id');
+          state.feishuQuery = '';
+          document.getElementById('feishu-global-search-input').value = '';
+          renderImportModal();
+        }));
+
+        const listHeader = document.getElementById('feishu-list-header');
+        const listHeaderText = document.getElementById('feishu-list-header-text');
+        let items;
+        if (q) {
+          items = FEISHU_CATALOG.filter(item =>
+            item.title.toLowerCase().includes(q.toLowerCase()) || item.spaceName.toLowerCase().includes(q.toLowerCase())
+          );
+          listHeader.classList.remove('hidden');
+          listHeader.classList.add('flex');
+          listHeaderText.textContent = `全飞书搜索「${q}」· ${items.length} 条`;
+        } else {
+          items = FEISHU_CATALOG.filter(item => item.spaceId === state.activeSpaceId);
+          listHeader.classList.add('hidden');
+          listHeader.classList.remove('flex');
+        }
+
+        const nodesEl = document.getElementById('feishu-nodes-list');
+        nodesEl.innerHTML = items.length === 0
+          ? '<div class="py-12 text-center text-xs text-ink-muted">未找到匹配文档</div>'
+          : items.map(item => renderItemRow(item, q, Boolean(q))).join('');
+
+        nodesEl.querySelectorAll('.fs-item-cb').forEach(cb => cb.addEventListener('change', () => {
+          const id = cb.getAttribute('data-fs-id');
+          if (cb.checked) state.selectedIds.add(id); else state.selectedIds.delete(id);
+          renderImportModal();
+        }));
+
+        const count = state.selectedIds.size;
+        document.getElementById('import-selection-summary').innerHTML = `已选 <strong class="text-ink">${count}</strong> 篇`;
+        document.getElementById('confirm-import-btn').disabled = count === 0;
+      }
+
+      function renderSourcesDrawer() {
+        const listEl = document.getElementById('drawer-docs-list');
+        listEl.innerHTML = state.docs.map(doc => {
+          const isFeishu = doc.sourceType === 'feishu';
+          const badgeCls = isFeishu ? 'feishu-badge'
+            : doc.fileType === 'PDF' ? 'bg-conflict-soft text-conflict border-conflict-border'
+            : doc.fileType === 'DOCX' ? 'bg-accent-soft text-accent border-accent-border'
+            : 'bg-aligned-soft text-aligned border-aligned-border';
+          return `
+            <div class="group flex items-start gap-2.5 rounded-xl border px-3 py-2.5 transition ${doc.checked ? 'border-accent-border/70 bg-accent-soft/20' : 'border-transparent hover:border-line hover:bg-subtle/40'}">
+              <input type="checkbox" data-doc-check="${doc.id}" ${doc.checked ? 'checked' : ''} class="doc-check-box mt-1 h-4 w-4 rounded accent-[#1E3A8A]" />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="shrink-0 rounded border px-1 py-0.2 font-mono text-[9.5px] font-semibold ${badgeCls}">${doc.fileType}</span>
+                  <span class="truncate text-[13px] font-medium text-ink">${doc.title}</span>
+                </div>
+                <div class="mt-1 flex items-center gap-1.5 text-[11px] text-ink-muted">
+                  <span>${doc.sections} 节</span><span>·</span><span>${doc.chars.toLocaleString()} 字</span>
+                  ${isFeishu ? `<span>·</span><span class="text-[#0F766E] dark:text-[#2DD4BF]">${doc.syncedAt}</span>` : `<span>·</span><span>${doc.size}</span>`}
+                </div>
+              </div>
+              <div class="flex shrink-0 items-center gap-0.5">
+                ${isFeishu ? `<button type="button" data-sync-doc="${doc.id}" title="同步最新" class="sync-doc-btn rounded-lg p-1.5 text-ink-muted hover:bg-surface hover:text-[#0F766E]"><i data-lucide="refresh-cw" class="h-3.5 w-3.5"></i></button>` : ''}
+                <button type="button" data-preview-doc="${doc.id}" title="阅读原文" class="preview-doc-btn rounded-lg p-1.5 text-ink-muted hover:bg-surface hover:text-accent"><i data-lucide="eye" class="h-3.5 w-3.5"></i></button>
+              </div>
+            </div>`;
+        }).join('');
+
+        listEl.querySelectorAll('.doc-check-box').forEach(cb => cb.addEventListener('change', () => {
+          const doc = state.docs.find(d => d.id === cb.getAttribute('data-doc-check'));
+          if (doc) { doc.checked = cb.checked; syncGlobalUI(); renderSourcesDrawer(); }
+        }));
+        listEl.querySelectorAll('.sync-doc-btn').forEach(btn => btn.addEventListener('click', () => {
+          const doc = state.docs.find(d => d.id === btn.getAttribute('data-sync-doc'));
+          if (!doc) return;
+          doc.revisionId = (doc.revisionId || 42) + 1; doc.syncedAt = '刚刚';
+          renderSourcesDrawer();
+          showToast(`已同步至 rev.${doc.revisionId}`, 'success');
+        }));
+        listEl.querySelectorAll('.preview-doc-btn').forEach(btn => btn.addEventListener('click', () => {
+          const doc = state.docs.find(d => d.id === btn.getAttribute('data-preview-doc'));
+          if (doc) openReaderDrawer(doc);
+        }));
+        refreshIcons();
+      }
+
+      function selectCitation(key) {
+        const cit = CITATIONS[key];
+        if (!cit) return;
+        state.activeCiteKey = key;
+        document.getElementById('cit-card-marker').textContent = cit.marker;
+        document.getElementById('cit-card-title').textContent = cit.title;
+        document.getElementById('cit-card-section').textContent = cit.section;
+        document.getElementById('cit-card-lines').textContent = cit.lines;
+        document.getElementById('cit-card-quote').textContent = cit.quote;
+
+        const badge = document.getElementById('cit-card-source-badge');
+        const fsLink = document.getElementById('cit-open-feishu-link');
+        if (cit.isFeishu) {
+          badge.className = 'feishu-badge inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold';
+          badge.innerHTML = '<svg viewBox="0 0 32 32" class="h-2.5 w-2.5"><use href="#feishu-logo" /></svg>FEISHU';
+          fsLink.href = cit.webUrl;
+          fsLink.classList.remove('hidden');
+        } else {
+          badge.className = 'inline-flex items-center rounded border border-line bg-subtle px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-ink-secondary';
+          badge.textContent = 'MD';
+          fsLink.classList.add('hidden');
+        }
+
+        document.getElementById('right-citation-card').classList.remove('hidden');
+        document.querySelectorAll('.chat-cite-pill').forEach(btn => {
+          const active = btn.getAttribute('data-cite-key') === key;
+          btn.classList.toggle('cite-pill-active', active);
+          btn.classList.toggle('cite-pill', !active);
+        });
+        refreshIcons();
+      }
+
+      function closeAllOverlays() {
+        ['connectors-modal', 'feishu-import-modal', 'sources-drawer-backdrop', 'reader-drawer-backdrop'].forEach(id => {
+          const el = document.getElementById(id);
+          el.classList.add('hidden'); el.classList.remove('flex');
+        });
+      }
+
+      function showWelcomeView() {
+        closeAllOverlays();
+        const cv = document.getElementById('chat-view');
+        cv.classList.add('hidden'); cv.classList.remove('lg:grid');
+        document.getElementById('welcome-view').classList.remove('hidden');
+        highlightJumpBtn('workspace');
+      }
+
+      function showChatView(questionText) {
+        closeAllOverlays();
+        if (questionText) document.getElementById('chat-user-bubble').textContent = questionText;
+        document.getElementById('welcome-view').classList.add('hidden');
+        const cv = document.getElementById('chat-view');
+        cv.classList.remove('hidden'); cv.classList.add('lg:grid');
+        selectCitation('S2');
+        highlightJumpBtn('chat');
+      }
+
+      function openConnectorsModal() {
+        closeAllOverlays();
+        const el = document.getElementById('connectors-modal');
+        el.classList.remove('hidden'); el.classList.add('flex');
+        renderConnectorDetail();
+        highlightJumpBtn('connectors');
+      }
+
+      function openImportModal() {
+        if (state.feishuState !== 'connected') {
+          showToast('请先完成飞书授权登录');
+          openConnectorsModal();
+          return;
+        }
+        closeAllOverlays();
+        const el = document.getElementById('feishu-import-modal');
+        el.classList.remove('hidden'); el.classList.add('flex');
+        renderImportModal();
+        refreshIcons();
+        highlightJumpBtn('import-wiki');
+      }
+
+      function openSourcesDrawer() {
+        closeAllOverlays();
+        renderSourcesDrawer();
+        const el = document.getElementById('sources-drawer-backdrop');
+        el.classList.remove('hidden'); el.classList.add('flex');
+        highlightJumpBtn('sources');
+      }
+
+      function openReaderDrawer(doc) {
+        document.getElementById('reader-doc-title').textContent = doc.title;
+        const badge = document.getElementById('reader-type-badge');
+        const link = document.getElementById('reader-feishu-link');
+        if (doc.sourceType === 'feishu') {
+          badge.className = 'feishu-badge shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold';
+          badge.textContent = 'FEISHU';
+          document.getElementById('reader-doc-meta').textContent = `${doc.spaceName || '飞书'} · ${doc.syncedAt || '刚刚'}`;
+          link.href = doc.webUrl || 'https://open.feishu.cn';
+          link.classList.remove('hidden');
+        } else {
+          badge.className = 'shrink-0 rounded border border-line bg-subtle px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-secondary';
+          badge.textContent = doc.fileType;
+          document.getElementById('reader-doc-meta').textContent = `${doc.sections} 节 · ${doc.chars.toLocaleString()} 字`;
+          link.classList.add('hidden');
+        }
+        document.getElementById('reader-content').innerHTML = `
+          <div class="rounded-xl border border-line bg-subtle/35 p-4 space-y-2.5 dark:bg-[#141416]">
+            ${(doc.preview || '').split('\n\n').map(b => b.startsWith('## ') ? `<h4 class="text-[15px] font-semibold text-ink">${b.slice(3)}</h4>` : `<p class="text-ink-secondary">${b}</p>`).join('')}
+          </div>`;
+        const el = document.getElementById('reader-drawer-backdrop');
+        el.classList.remove('hidden'); el.classList.add('flex');
+        refreshIcons();
+      }
+
+      // Wire events
+      document.getElementById('open-connectors-btn').addEventListener('click', openConnectorsModal);
+      document.getElementById('close-connectors-btn').addEventListener('click', closeAllOverlays);
+      document.getElementById('connectors-modal').addEventListener('click', e => { if (e.target.id === 'connectors-modal') closeAllOverlays(); });
+      document.getElementById('connectors-refresh-btn').addEventListener('click', () => { showToast('已刷新状态', 'success'); renderConnectorDetail(); });
+
+      document.querySelectorAll('.connector-nav-item').forEach(btn => btn.addEventListener('click', () => {
+        state.activeConnectorId = btn.getAttribute('data-connector-id');
+        document.querySelectorAll('.connector-nav-item').forEach(b => {
+          const active = b.getAttribute('data-connector-id') === state.activeConnectorId;
+          b.className = active
+            ? 'connector-nav-item flex w-full items-center justify-between rounded-xl bg-accent-soft px-3 py-2 text-left text-xs font-semibold text-accent transition'
+            : 'connector-nav-item flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-ink-secondary transition hover:bg-subtle hover:text-ink';
+        });
+        renderConnectorDetail();
+      }));
+
+      ['menu-import-feishu', 'drawer-feishu-import-btn'].forEach(id => document.getElementById(id).addEventListener('click', () => {
+        document.getElementById('quick-import-menu').classList.add('hidden');
+        openImportModal();
+      }));
+      ['close-import-btn', 'cancel-import-btn'].forEach(id => document.getElementById(id).addEventListener('click', closeAllOverlays));
+      document.getElementById('feishu-import-modal').addEventListener('click', e => { if (e.target.id === 'feishu-import-modal') closeAllOverlays(); });
+
+      document.getElementById('feishu-global-search-input').addEventListener('input', e => {
+        state.feishuQuery = e.target.value;
+        renderImportModal();
+      });
+      document.getElementById('clear-feishu-search-btn').addEventListener('click', () => {
+        state.feishuQuery = '';
+        document.getElementById('feishu-global-search-input').value = '';
+        renderImportModal();
+      });
+
+      document.getElementById('confirm-import-btn').addEventListener('click', () => {
+        const bar = document.getElementById('import-progress-bar');
+        const txt = document.getElementById('import-progress-text');
+        const pct = document.getElementById('import-progress-pct');
+        const fill = document.getElementById('import-progress-fill');
+        const ids = Array.from(state.selectedIds);
+        bar.classList.remove('hidden');
+        txt.textContent = '拉取正文...'; pct.textContent = '45%'; fill.style.width = '45%';
+        setTimeout(() => { txt.textContent = '写入索引...'; pct.textContent = '90%'; fill.style.width = '90%'; }, 380);
+        setTimeout(() => {
+          ids.forEach(id => {
+            const item = FEISHU_CATALOG.find(x => x.id === id);
+            if (!item) return;
+            item.imported = true; item.hasUpdate = false;
+            const existing = state.docs.find(d => d.title === item.title);
+            if (existing) { existing.syncedAt = '刚刚'; }
+            else {
+              state.docs.unshift({
+                id: 'doc-fs-' + Date.now() + Math.random(),
+                title: item.title, fileType: 'FEISHU', sourceType: 'feishu',
+                spaceName: item.spaceName, webUrl: item.webUrl,
+                revisionId: 1, syncedAt: '刚刚', sections: item.sections, chars: item.chars,
+                size: 'rev.1', checked: true, preview: item.preview
+              });
+            }
+          });
+          bar.classList.add('hidden');
+          state.selectedIds.clear();
+          syncGlobalUI();
+          openSourcesDrawer();
+          showToast(`已导入 ${ids.length} 篇飞书文档`, 'success');
+        }, 780);
+      });
+
+      document.getElementById('open-sources-btn').addEventListener('click', openSourcesDrawer);
+      document.getElementById('close-sources-btn').addEventListener('click', closeAllOverlays);
+      document.getElementById('sources-drawer-backdrop').addEventListener('click', e => { if (e.target.id === 'sources-drawer-backdrop') closeAllOverlays(); });
+      document.getElementById('close-reader-btn').addEventListener('click', () => {
+        const el = document.getElementById('reader-drawer-backdrop');
+        el.classList.add('hidden'); el.classList.remove('flex');
+      });
+      document.getElementById('reader-drawer-backdrop').addEventListener('click', e => {
+        if (e.target.id === 'reader-drawer-backdrop') { e.target.classList.add('hidden'); e.target.classList.remove('flex'); }
+      });
+
+      document.getElementById('kb-switcher-btn').addEventListener('click', e => {
+        e.stopPropagation();
+        document.getElementById('quick-import-menu').classList.add('hidden');
+        document.getElementById('kb-dropdown').classList.toggle('hidden');
+      });
+      document.querySelectorAll('.kb-opt').forEach(btn => btn.addEventListener('click', () => {
+        state.activeKB = btn.getAttribute('data-kb');
+        document.getElementById('kb-dropdown').classList.add('hidden');
+        syncGlobalUI();
+      }));
+
+      document.getElementById('quick-import-btn').addEventListener('click', e => {
+        e.stopPropagation();
+        document.getElementById('kb-dropdown').classList.add('hidden');
+        document.getElementById('quick-import-menu').classList.toggle('hidden');
+      });
+      ['menu-upload-local', 'drawer-local-upload-btn'].forEach(id => document.getElementById(id).addEventListener('click', () => {
+        document.getElementById('quick-import-menu').classList.add('hidden');
+        showToast('已打开本地文件选择器');
+      }));
+
+      document.getElementById('capsule-sources-btn').addEventListener('click', e => {
+        e.stopPropagation();
+        renderAtScopeList();
+        document.getElementById('at-scope-popover').classList.toggle('hidden');
+      });
+      document.getElementById('at-scope-all-btn').addEventListener('click', () => {
+        state.docs.forEach(d => d.checked = true);
+        syncGlobalUI(); renderAtScopeList();
+      });
+      document.getElementById('chat-scope-btn').addEventListener('click', openSourcesDrawer);
+
+      document.addEventListener('click', () => {
+        document.getElementById('kb-dropdown').classList.add('hidden');
+        document.getElementById('quick-import-menu').classList.add('hidden');
+        document.getElementById('at-scope-popover').classList.add('hidden');
+      });
+
+      document.getElementById('ask-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const q = document.getElementById('ask-input').value.trim();
+        showChatView(q || '对比本地文档和已导入的飞书架构规划，FTS5 检索方案有什么变化？');
+      });
+      document.getElementById('chat-followup-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const q = document.getElementById('chat-followup-input').value.trim();
+        if (!q) return;
+        document.getElementById('chat-followup-input').value = '';
+        showChatView(q);
+      });
+      document.querySelectorAll('.starter-q-btn').forEach(btn => btn.addEventListener('click', () => {
+        showChatView(btn.getAttribute('data-starter-q'));
+      }));
+      document.getElementById('new-chat-btn').addEventListener('click', showWelcomeView);
+
+      document.getElementById('toggle-trace-btn').addEventListener('click', () => {
+        document.getElementById('trace-detail-box').classList.toggle('hidden');
+        document.getElementById('trace-chevron').classList.toggle('rotate-180');
+      });
+      document.querySelectorAll('.chat-cite-pill').forEach(btn => btn.addEventListener('click', () => {
+        selectCitation(btn.getAttribute('data-cite-key'));
+      }));
+      document.getElementById('close-cit-card-btn').addEventListener('click', () => {
+        document.getElementById('right-citation-card').classList.add('hidden');
+      });
+      document.getElementById('cit-open-reader-btn').addEventListener('click', () => {
+        const cit = CITATIONS[state.activeCiteKey];
+        const doc = state.docs.find(d => d.id === cit.docId) || state.docs[0];
+        if (doc) openReaderDrawer(doc);
+      });
+      document.getElementById('copy-answer-btn').addEventListener('click', () => showToast('已复制回答', 'success'));
+
+      document.querySelectorAll('.studio-tab').forEach(btn => btn.addEventListener('click', () => {
+        document.querySelectorAll('.studio-tab').forEach(b => { b.classList.remove('mode-tab-active'); b.classList.add('text-ink-secondary'); });
+        btn.classList.add('mode-tab-active'); btn.classList.remove('text-ink-secondary');
+        if (btn.getAttribute('data-studio-tab') === 'ask') showWelcomeView();
+        else showToast(`已切换至「${btn.textContent.trim()}」`);
+      }));
+      document.querySelectorAll('[data-quick-card]').forEach(btn => btn.addEventListener('click', () => showToast('已生成交付物')));
+
+      document.getElementById('theme-toggle-btn').addEventListener('click', () => {
+        state.theme = state.theme === 'light' ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', state.theme);
+        document.getElementById('theme-icon').setAttribute('data-lucide', state.theme === 'dark' ? 'sun' : 'moon');
+        refreshIcons();
+      });
+
+      document.querySelectorAll('.jump-btn').forEach(btn => btn.addEventListener('click', () => {
+        const v = btn.getAttribute('data-view-jump');
+        if (v === 'workspace') showWelcomeView();
+        else if (v === 'chat') showChatView();
+        else if (v === 'connectors') openConnectorsModal();
+        else if (v === 'import-wiki') openImportModal();
+        else if (v === 'sources') openSourcesDrawer();
+      }));
+
+      document.querySelectorAll('.sim-state-btn').forEach(btn => btn.addEventListener('click', () => {
+        state.feishuState = btn.getAttribute('data-sim-state');
+        state.activeConnectorId = 'feishu';
+        state.authUrlVisible = false;
+        syncGlobalUI();
+        openConnectorsModal();
+      }));
+
+      ['model-pill-btn', 'eval-stub-btn', 'lang-stub-btn', 'settings-stub-btn', 'history-stub-btn'].forEach(id => {
+        document.getElementById(id).addEventListener('click', () => showToast('此入口保持现有 PayaBase 逻辑不变'));
+      });
+
+      syncGlobalUI();
+      refreshIcons();
+    })();
+  </script>
+</body>
+</html>
