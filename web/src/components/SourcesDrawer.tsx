@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   Check,
   Eye,
   FileText,
   Loader2,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -27,6 +29,7 @@ interface SourcesDrawerProps {
   onChangeScope: (nextIds: string[]) => void;
   onUploadFiles: (files: FileList | File[]) => Promise<void>;
   onDeleteDoc: (doc: DocumentItem) => Promise<void>;
+  onRetryDoc?: (doc: DocumentItem) => Promise<void>;
   onPreviewSection: (docId: string, docTitle: string, sectionNo?: number) => void;
 }
 
@@ -60,15 +63,17 @@ export function SourcesDrawer({
   onChangeScope,
   onUploadFiles,
   onDeleteDoc,
+  onRetryDoc,
   onPreviewSection,
 }: SourcesDrawerProps) {
   const { toast } = useToast();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [filterMode, setFilterMode] = useState<"files" | "fts">("files");
   const [query, setQuery] = useState("");
   const [onlySelected, setOnlySelected] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [deletingId, setDeletingId] = useState("");
+  const [retryingId, setRetryingId] = useState("");
 
   // Instant SQLite FTS5 content search inside drawer
   const [ftsSearching, setFtsSearching] = useState(false);
@@ -328,14 +333,19 @@ export function SourcesDrawer({
               <div className="space-y-1.5">
                 {filteredDocs.map((doc) => {
                   const checked = isDocChecked(doc.id);
+                  const status = doc.parse_status || "ready";
+                  const isParsing = status === "pending" || status === "parsing";
+                  const isFailed = status === "failed";
                   return (
                     <div
                       key={doc.id}
                       className={[
                         "group flex items-start gap-2.5 rounded-xl border px-3 py-2.5 transition",
-                        checked
-                          ? "border-accent-border/70 bg-accent-soft/25"
-                          : "border-transparent bg-surface hover:border-line hover:bg-subtle/40",
+                        isFailed
+                          ? "border-conflict-border/70 bg-conflict-soft/20"
+                          : checked
+                            ? "border-accent-border/70 bg-accent-soft/25"
+                            : "border-transparent bg-surface hover:border-line hover:bg-subtle/40",
                       ].join(" ")}
                     >
                       <button
@@ -368,24 +378,99 @@ export function SourcesDrawer({
                             {doc.title}
                           </span>
                         </div>
-                        <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-muted">
-                          <span>{t.sectionsUnit(doc.section_count)}</span>
-                          <span>·</span>
-                          <span>{t.charsUnit(doc.char_count.toLocaleString())}</span>
-                          <span>·</span>
-                          <span>{formatFileSize(doc.file_size)}</span>
-                        </div>
+
+                        {isParsing ? (
+                          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-accent">
+                            <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                            <span className="truncate">
+                              {doc.parse_progress ||
+                                (status === "pending"
+                                  ? locale === "zh"
+                                    ? "排队中"
+                                    : "Queued"
+                                  : locale === "zh"
+                                    ? "解析中"
+                                    : "Parsing")}
+                            </span>
+                            <span className="text-ink-muted">·</span>
+                            <span className="shrink-0 text-ink-muted">
+                              {formatFileSize(doc.file_size)}
+                            </span>
+                          </div>
+                        ) : isFailed ? (
+                          <div
+                            className="mt-1 flex items-center gap-1 text-[11px] text-conflict"
+                            title={doc.parse_error || (locale === "zh" ? "解析失败" : "Parse failed")}
+                          >
+                            <AlertCircle className="h-3 w-3 shrink-0" />
+                            <span className="truncate">
+                              {doc.parse_error || (locale === "zh" ? "解析失败" : "Parse failed")}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-muted">
+                            <span>{t.sectionsUnit(doc.section_count)}</span>
+                            <span>·</span>
+                            <span>{t.charsUnit(doc.char_count.toLocaleString())}</span>
+                            <span>·</span>
+                            <span>{formatFileSize(doc.file_size)}</span>
+                          </div>
+                        )}
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition group-hover:opacity-100">
-                        <button
-                          type="button"
-                          onClick={() => onPreviewSection(doc.id, doc.title)}
-                          className="rounded-lg p-1.5 text-ink-muted hover:bg-surface hover:text-accent"
-                          title={t.fullPreviewTip}
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </button>
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition group-hover:opacity-100">
+                        {isFailed && onRetryDoc ? (
+                          <button
+                            type="button"
+                            disabled={retryingId === doc.id}
+                            onClick={async () => {
+                              setRetryingId(doc.id);
+                              try {
+                                await onRetryDoc(doc);
+                              } finally {
+                                setRetryingId("");
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-conflict-border bg-surface px-2 py-1 text-[11px] font-medium text-conflict transition hover:bg-conflict-soft disabled:opacity-40"
+                            title={locale === "zh" ? "重新解析" : "Retry"}
+                          >
+                            <RotateCcw
+                              className={`h-3 w-3 ${retryingId === doc.id ? "animate-spin" : ""}`}
+                            />
+                            <span>{locale === "zh" ? "重试" : "Retry"}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isParsing) {
+                                toast(
+                                  locale === "zh"
+                                    ? `《${doc.title}》正在后台解析中，完成后可预览`
+                                    : `${doc.title} is parsing in background`,
+                                  "info"
+                                );
+                                return;
+                              }
+                              onPreviewSection(doc.id, doc.title);
+                            }}
+                            className={[
+                              "rounded-lg p-1.5 transition",
+                              isParsing
+                                ? "cursor-not-allowed text-ink-muted/40"
+                                : "text-ink-muted hover:bg-surface hover:text-accent",
+                            ].join(" ")}
+                            title={
+                              isParsing
+                                ? locale === "zh"
+                                  ? "正在后台解析中"
+                                  : "Parsing in progress"
+                                : t.fullPreviewTip
+                            }
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={deletingId === doc.id}

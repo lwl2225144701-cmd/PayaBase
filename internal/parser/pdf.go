@@ -22,11 +22,27 @@ var pdfLigatureReplacer = strings.NewReplacer(
 	"\u00A0", " ",
 )
 
+type pdfExtractStats struct {
+	Markdown       string
+	TotalPages     int
+	ExtractedPages int
+	FailedPages    []int
+	DecodeFailed   bool // true when PDF opened cleanly but every page failed text decoding
+}
+
 // extractPDFMarkdown extracts text page-by-page from a PDF using pure Go with
 // glyph-coordinate spacing reconstruction, CJK punctuation awareness, 2-column
 // gutter separation, ligature normalization, and hyphenation repair.
 // Multi-page PDFs emit "## 第 N 页" headings so outline navigation & citations retain page numbers.
-func extractPDFMarkdown(data []byte) (out string, retErr error) {
+func extractPDFMarkdown(data []byte) (string, error) {
+	stats, err := extractPDFMarkdownWithStats(data)
+	if err != nil {
+		return "", err
+	}
+	return stats.Markdown, nil
+}
+
+func extractPDFMarkdownWithStats(data []byte) (stats pdfExtractStats, retErr error) {
 	// Guard against panics in malformed PDFs.
 	defer func() {
 		if r := recover(); r != nil {
@@ -36,12 +52,13 @@ func extractPDFMarkdown(data []byte) (out string, retErr error) {
 
 	reader, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return "", fmt.Errorf("PDF 文件读取失败: %w", err)
+		return stats, fmt.Errorf("PDF 文件读取失败: %w", err)
 	}
 
 	numPages := reader.NumPage()
+	stats.TotalPages = numPages
 	if numPages == 0 {
-		return "", nil
+		return stats, nil
 	}
 
 	var pages []string
@@ -60,15 +77,18 @@ func extractPDFMarkdown(data []byte) (out string, retErr error) {
 		if text == "" {
 			continue
 		}
+		stats.ExtractedPages++
 		if numPages > 1 {
 			pages = append(pages, fmt.Sprintf("## 第 %d 页\n\n%s", p, text))
 		} else {
 			pages = append(pages, text)
 		}
 	}
+	stats.FailedPages = failedPages
 
 	if len(pages) == 0 && len(failedPages) > 0 {
-		return "", fmt.Errorf("PDF 文本层解析失败（共 %d 页发生解码异常，可能为加密或特殊字体 PDF；请在「设置 → PDF 增强解析」切换 MinerU 或 VLM 模式）", len(failedPages))
+		stats.DecodeFailed = true
+		return stats, fmt.Errorf("PDF 文本层解析失败（共 %d 页发生解码异常，可能为加密或特殊字体 PDF；请在「模型与连接设置」配置支持识图的默认模型自动兜底）", len(failedPages))
 	}
 
 	if len(failedPages) > 0 {
@@ -76,10 +96,11 @@ func extractPDFMarkdown(data []byte) (out string, retErr error) {
 		for _, pn := range failedPages {
 			pageNums = append(pageNums, strconv.Itoa(pn))
 		}
-		pages = append(pages, fmt.Sprintf("> 注：第 %s 页文本层解析异常已跳过（可能为加密字体或特殊编码页），可在「设置 → PDF 增强解析」切换 MinerU 或 VLM 模式重新解析。", strings.Join(pageNums, "、")))
+		pages = append(pages, fmt.Sprintf("> 注：第 %s 页文本层解析异常已跳过（可能为加密字体或特殊编码页）。", strings.Join(pageNums, "、")))
 	}
 
-	return strings.Join(pages, "\n\n"), nil
+	stats.Markdown = strings.Join(pages, "\n\n")
+	return stats, nil
 }
 
 func extractPageText(page pdf.Page) (out string, retErr error) {

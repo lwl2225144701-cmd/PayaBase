@@ -11,9 +11,30 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"payabase/internal/db"
 )
+
+func waitForDocTerminal(
+	t *testing.T,
+	client *http.Client,
+	baseURL, kbID, docID string,
+	timeout time.Duration,
+) db.Document {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		doc := getDocForTest(t, client, baseURL, kbID, docID)
+		if doc.ParseStatus == db.ParseStatusReady || doc.ParseStatus == db.ParseStatusFailed {
+			return doc
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	doc := getDocForTest(t, client, baseURL, kbID, docID)
+	t.Fatalf("timed out waiting for doc %s to finish parsing (status=%q progress=%q)", docID, doc.ParseStatus, doc.ParseProgress)
+	return doc
+}
 
 func uploadFileToKB(
 	t *testing.T,
@@ -313,11 +334,14 @@ func TestAcceptanceSamplesEndToEnd(t *testing.T) {
 	t.Run("04_Western_History_PDF", func(t *testing.T) {
 		p := filepath.Join(samplesDir, "04-西方历史与现代文明演进-电子版.pdf")
 		code, payload := uploadFileToKB(t, client, ts.URL, kbID, p)
-		if code != http.StatusCreated {
-			t.Fatalf("upload 04 pdf failed: HTTP %d %v", code, payload)
+		if code != http.StatusAccepted {
+			t.Fatalf("upload 04 pdf expected HTTP 202 Accepted, got HTTP %d %v", code, payload)
 		}
 		docID := payload["data"].(map[string]any)["id"].(string)
-		doc := getDocForTest(t, client, ts.URL, kbID, docID)
+		doc := waitForDocTerminal(t, client, ts.URL, kbID, docID, 15*time.Second)
+		if doc.ParseStatus != db.ParseStatusReady {
+			t.Fatalf("04 pdf failed async parse: status=%q err=%q", doc.ParseStatus, doc.ParseError)
+		}
 
 		// Verify no spurious spaces before Chinese punctuation (e.g. "中文 ，")
 		badSpaceRe := regexp.MustCompile(`[\p{Han}] [，。！？：；、）》」】”]`)
@@ -334,22 +358,26 @@ func TestAcceptanceSamplesEndToEnd(t *testing.T) {
 		if len(hits2) == 0 {
 			t.Errorf("expected search hits for '1687', got 0")
 		}
-		t.Logf("04-pdf PASS: sections=%d chars=%d hits(查士丁尼)=%d hits(1687)=%d",
-			doc.SectionCount, doc.CharCount, len(hits1), len(hits2))
+		t.Logf("04-pdf PASS: async 202->ready engine=%s sections=%d chars=%d hits(查士丁尼)=%d hits(1687)=%d",
+			doc.ParseEngine, doc.SectionCount, doc.CharCount, len(hits1), len(hits2))
 	})
 
 	// ==================== 5. 05-马克思主义政治经济学经典图谱-扫描版-16页.pdf ====================
 	t.Run("05_Scanned_16Page_PDF_Builtin", func(t *testing.T) {
 		p := filepath.Join(samplesDir, "05-马克思主义政治经济学经典图谱-扫描版-16页.pdf")
 		code, payload := uploadFileToKB(t, client, ts.URL, kbID, p)
-		if code != http.StatusBadRequest {
-			t.Fatalf("expected HTTP 400 for scanned PDF in builtin mode, got %d: %v", code, payload)
+		if code != http.StatusAccepted {
+			t.Fatalf("expected HTTP 202 for async scanned PDF upload, got %d: %v", code, payload)
 		}
-		errMsg, _ := payload["error"].(string)
-		if !strings.Contains(errMsg, "纯扫描图片 PDF") {
-			t.Errorf("expected clear scanned PDF error message, got %q", errMsg)
+		docID := payload["data"].(map[string]any)["id"].(string)
+		doc := waitForDocTerminal(t, client, ts.URL, kbID, docID, 15*time.Second)
+		if doc.ParseStatus != db.ParseStatusFailed {
+			t.Fatalf("expected scanned PDF without vision model to end in failed status, got %q", doc.ParseStatus)
 		}
-		t.Logf("05-scanned-pdf builtin PASS: HTTP %d err=%q", code, errMsg)
+		if !strings.Contains(doc.ParseError, "纯扫描图片 PDF") {
+			t.Errorf("expected clear scanned PDF error message, got %q", doc.ParseError)
+		}
+		t.Logf("05-scanned-pdf PASS: async 202->failed err=%q", doc.ParseError)
 	})
 
 	// ==================== 6. 06-异常边界测试 & 删除闭环 ====================
@@ -369,8 +397,19 @@ func TestAcceptanceSamplesEndToEnd(t *testing.T) {
 
 		// 6a. 0-byte empty file -> 4xx friendly Chinese error
 		checkFriendly4xx("empty-0byte.md")
-		// 6b. Fake corrupt PDF -> 4xx friendly Chinese error (no panic/500)
-		checkFriendly4xx("fake-corrupt.pdf")
+		// 6b. Fake corrupt PDF -> async 202 -> transitions cleanly to 'failed' with friendly Chinese error (no panic/500)
+		fakePath := filepath.Join(edgeDir, "fake-corrupt.pdf")
+		fakeCode, fakePayload := uploadFileToKB(t, client, ts.URL, kbID, fakePath)
+		if fakeCode != http.StatusAccepted {
+			t.Errorf("fake-corrupt.pdf: expected HTTP 202 Accepted, got HTTP %d %v", fakeCode, fakePayload)
+		} else {
+			fakeDocID := fakePayload["data"].(map[string]any)["id"].(string)
+			fakeDoc := waitForDocTerminal(t, client, ts.URL, kbID, fakeDocID, 10*time.Second)
+			if fakeDoc.ParseStatus != db.ParseStatusFailed || fakeDoc.ParseError == "" || !hanRe.MatchString(fakeDoc.ParseError) {
+				t.Errorf("fake-corrupt.pdf: expected failed with Chinese parse_error, got status=%q err=%q", fakeDoc.ParseStatus, fakeDoc.ParseError)
+			}
+			t.Logf("edge fake-corrupt.pdf -> HTTP 202 -> failed err=%q", fakeDoc.ParseError)
+		}
 		// 6c. Unsupported .xlsx -> 4xx friendly Chinese error
 		checkFriendly4xx("unsupported-sheet.xlsx")
 

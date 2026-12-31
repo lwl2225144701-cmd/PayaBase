@@ -12,20 +12,26 @@ import (
 	"payabase/internal/config"
 	"payabase/internal/db"
 	"payabase/internal/llm"
+	"payabase/internal/parser"
 	"payabase/internal/webui"
 )
 
+// ParseFunc parses raw document bytes; overridable via WithParseFunc for deterministic testing.
+type ParseFunc func(filename string, data []byte, opts parser.ParseOptions) (*parser.ParsedDocument, error)
+
 // Server wires HTTP routes, middleware, storage, LLM client, and Agent runner.
 type Server struct {
-	cfg       *config.Config
-	store     *db.Store
-	logger    *slog.Logger
-	llmClient llm.Client
-	ollama    *llm.OllamaDiscoverer
-	agent     *agent.Runner
-	traces    *trace.Store
-	bench     *bench.Service
-	mux       *http.ServeMux
+	cfg         *config.Config
+	store       *db.Store
+	logger      *slog.Logger
+	llmClient   llm.Client
+	ollama      *llm.OllamaDiscoverer
+	agent       *agent.Runner
+	traces      *trace.Store
+	bench       *bench.Service
+	parseFn     ParseFunc
+	parseWorker *ParseWorker
+	mux         *http.ServeMux
 }
 
 // Option customizes Server dependencies (useful for testing).
@@ -43,7 +49,13 @@ func WithOllamaDiscoverer(d *llm.OllamaDiscoverer) Option {
 	}
 }
 
-// New constructs the HTTP server with all registered API routes.
+func WithParseFunc(fn ParseFunc) Option {
+	return func(s *Server) {
+		s.parseFn = fn
+	}
+}
+
+// New constructs the HTTP server with all registered API routes and starts the background parse worker.
 func New(cfg *config.Config, store *db.Store, logger *slog.Logger, opts ...Option) *Server {
 	if logger == nil {
 		logger = slog.Default()
@@ -55,6 +67,7 @@ func New(cfg *config.Config, store *db.Store, logger *slog.Logger, opts ...Optio
 		llmClient: llm.NewHTTPClient(),
 		ollama:    llm.NewOllamaDiscoverer(cfg.OllamaBaseURL),
 		traces:    trace.NewStore(store.RawDB()),
+		parseFn:   parser.ParseWithOptions,
 		mux:       http.NewServeMux(),
 	}
 	for _, opt := range opts {
@@ -62,8 +75,25 @@ func New(cfg *config.Config, store *db.Store, logger *slog.Logger, opts ...Optio
 	}
 	s.agent = agent.NewRunner(store, s.llmClient)
 	s.bench = bench.NewService(bench.NewStore(store.RawDB()), s.runEvalCase, s.runEvalRetrieval)
+	s.parseWorker = newParseWorker(s, defaultParseWorkers)
+	s.parseWorker.Start()
+	s.parseWorker.RecoverIncomplete()
 	s.registerRoutes()
 	return s
+}
+
+// Close gracefully shuts down background workers (such as the async PDF parse pool).
+func (s *Server) Close() {
+	if s.parseWorker != nil {
+		s.parseWorker.Close()
+	}
+}
+
+func (s *Server) parseDoc(filename string, data []byte, opts parser.ParseOptions) (*parser.ParsedDocument, error) {
+	if s.parseFn != nil {
+		return s.parseFn(filename, data, opts)
+	}
+	return parser.ParseWithOptions(filename, data, opts)
 }
 
 func (s *Server) registerRoutes() {

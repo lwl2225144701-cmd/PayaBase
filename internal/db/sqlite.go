@@ -87,6 +87,41 @@ func runMigrations(sqlDB *sql.DB) error {
 			return err
 		}
 	}
+
+	// Idempotently add async parse status columns to pre-existing documents tables.
+	docCols := make(map[string]bool)
+	dRows, err := sqlDB.Query(`PRAGMA table_info(documents)`)
+	if err != nil {
+		return err
+	}
+	for dRows.Next() {
+		var cid int
+		var name, colType string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if scanErr := dRows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); scanErr == nil {
+			docCols[name] = true
+		}
+	}
+	_ = dRows.Close()
+
+	docMigrations := []struct {
+		col string
+		ddl string
+	}{
+		{"parse_status", `ALTER TABLE documents ADD COLUMN parse_status TEXT NOT NULL DEFAULT 'ready'`},
+		{"parse_progress", `ALTER TABLE documents ADD COLUMN parse_progress TEXT NOT NULL DEFAULT ''`},
+		{"parse_error", `ALTER TABLE documents ADD COLUMN parse_error TEXT NOT NULL DEFAULT ''`},
+		{"parse_engine", `ALTER TABLE documents ADD COLUMN parse_engine TEXT NOT NULL DEFAULT ''`},
+	}
+	for _, m := range docMigrations {
+		if !docCols[m.col] {
+			if _, err := sqlDB.Exec(m.ddl); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 

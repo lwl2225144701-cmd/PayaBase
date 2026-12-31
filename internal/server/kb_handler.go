@@ -106,6 +106,9 @@ func (s *Server) handleUpdateKB(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteKB(w http.ResponseWriter, r *http.Request) {
 	kbID := r.PathValue("kb_id")
+	if s.parseWorker != nil {
+		s.parseWorker.CancelKB(kbID)
+	}
 	filePaths, err := s.store.DeleteKB(r.Context(), kbID)
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "知识库不存在")
@@ -214,6 +217,35 @@ func (s *Server) handleUploadDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if existing != nil {
+		// If a previously failed document with identical hash is re-uploaded, reset & re-enqueue instead of locking it in failed dedup.
+		if existing.ParseStatus == db.ParseStatusFailed {
+			if existing.FilePath != "" {
+				_ = os.MkdirAll(filepath.Dir(existing.FilePath), 0o755)
+				_ = os.WriteFile(existing.FilePath, data, 0o644)
+			}
+			if err := s.store.UpdateDocumentParseState(r.Context(), kbID, existing.ID, db.ParseStatusPending, "排队中", "", ""); err != nil {
+				s.logger.Error("reset failed doc for retry failed", "doc_id", existing.ID, "err", err)
+				writeError(w, http.StatusInternalServerError, "重新排队解析失败")
+				return
+			}
+			existing.ParseStatus = db.ParseStatusPending
+			existing.ParseProgress = "排队中"
+			existing.ParseError = ""
+			existing.ParseEngine = ""
+			if s.parseWorker != nil {
+				s.parseWorker.Enqueue(ParseJob{KBID: kbID, DocID: existing.ID})
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{
+				"data": existing,
+				"meta": map[string]any{
+					"duplicate":  false,
+					"retried":    true,
+					"queued":     true,
+					"latency_ms": time.Since(start).Milliseconds(),
+				},
+			})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"data": existing,
 			"meta": map[string]any{
@@ -225,11 +257,63 @@ func (s *Server) handleUploadDoc(w http.ResponseWriter, r *http.Request) {
 	}
 
 	docID := uuid.NewString()
-	assetPrefix := fmt.Sprintf("/api/kbs/%s/docs/%s/assets", kbID, docID)
-	pdfCfg := s.loadPDFParserConfig(r.Context())
+	kbDir := filepath.Join(s.cfg.FilesDir, kbID)
+	if err := os.MkdirAll(kbDir, 0o755); err != nil {
+		s.logger.Error("create kb files dir failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "创建文件目录失败")
+		return
+	}
 
-	// Parse document synchronously in pure Go (or configured MinerU/VLM engine for PDFs).
-	parsed, err := parser.ParseWithOptions(filename, data, parser.ParseOptions{
+	title := strings.TrimSpace(r.FormValue("title"))
+	if title == "" {
+		title = filename
+	}
+
+	// PDFs are persisted as 'pending' and parsed asynchronously by ParseWorker (HTTP 202)
+	// so large / scanned / VLM PDFs never block HTTP requests.
+	if ext == "pdf" {
+		storedPath := filepath.Join(kbDir, docID+".pdf")
+		if err := os.WriteFile(storedPath, data, 0o644); err != nil {
+			s.logger.Error("write pdf file failed", "err", err)
+			writeError(w, http.StatusInternalServerError, "保存原文件失败")
+			return
+		}
+		doc := &db.Document{
+			ID:            docID,
+			KBID:          kbID,
+			Title:         title,
+			FileType:      ext,
+			FileSize:      int64(len(data)),
+			FilePath:      storedPath,
+			ContentHash:   contentHash,
+			ParseStatus:   db.ParseStatusPending,
+			ParseProgress: "排队中",
+		}
+		if err := s.store.CreatePendingDocument(r.Context(), doc); err != nil {
+			_ = os.Remove(storedPath)
+			s.logger.Error("persist pending pdf failed", "doc_id", docID, "err", err)
+			writeError(w, http.StatusInternalServerError, "文档入库失败")
+			return
+		}
+		if s.parseWorker != nil {
+			s.parseWorker.Enqueue(ParseJob{KBID: kbID, DocID: docID})
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"data": doc,
+			"meta": map[string]any{
+				"duplicate":  false,
+				"queued":     true,
+				"latency_ms": time.Since(start).Milliseconds(),
+			},
+		})
+		return
+	}
+
+	// .md / .txt / .docx stay fast & synchronous (HTTP 201).
+	assetPrefix := fmt.Sprintf("/api/kbs/%s/docs/%s/assets", kbID, docID)
+	pdfCfg, _, _ := s.resolveEffectivePDFParserConfig(r.Context())
+
+	parsed, err := s.parseDoc(filename, data, parser.ParseOptions{
 		Context:        r.Context(),
 		AssetURLPrefix: assetPrefix,
 		PDFParser:      pdfCfg,
@@ -244,12 +328,6 @@ func (s *Server) handleUploadDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	kbDir := filepath.Join(s.cfg.FilesDir, kbID)
-	if err := os.MkdirAll(kbDir, 0o755); err != nil {
-		s.logger.Error("create kb files dir failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "创建文件目录失败")
-		return
-	}
 	storedPath := filepath.Join(kbDir, docID+"."+parsed.FileType)
 	if err := os.WriteFile(storedPath, data, 0o644); err != nil {
 		s.logger.Error("write file failed", "err", err)
@@ -277,11 +355,6 @@ func (s *Server) handleUploadDoc(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	title := strings.TrimSpace(r.FormValue("title"))
-	if title == "" {
-		title = filename
-	}
-
 	doc := &db.Document{
 		ID:          docID,
 		KBID:        kbID,
@@ -293,6 +366,8 @@ func (s *Server) handleUploadDoc(w http.ResponseWriter, r *http.Request) {
 		ContentMD:   parsed.ContentMD,
 		Outline:     parsed.Outline,
 		CharCount:   parsed.CharCount,
+		ParseStatus: db.ParseStatusReady,
+		ParseEngine: parser.PDFModeBuiltin,
 	}
 
 	if err := s.store.CreateDocumentWithSections(r.Context(), doc, parsed.Sections); err != nil {
@@ -311,14 +386,15 @@ func (s *Server) handleUploadDoc(w http.ResponseWriter, r *http.Request) {
 			"duplicate":   false,
 			"asset_count": len(parsed.Assets),
 			"pdf_mode":    pdfCfg.Mode,
+			"engine_used": parsed.EngineUsed,
+			"auto_note":   parsed.AutoNote,
 			"latency_ms":  time.Since(start).Milliseconds(),
 		},
 	})
 }
 
 // handleReparseDoc re-parses an existing document directly from its immutable original
-// file on disk using the latest parser & active PDFParserConfig, atomically updating
-// documents, doc_sections, doc_sections_fts, and extracted image assets.
+// file on disk. PDFs are queued asynchronously (HTTP 202); other formats re-parse synchronously (HTTP 200).
 func (s *Server) handleReparseDoc(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	kbID := r.PathValue("kb_id")
@@ -335,6 +411,35 @@ func (s *Server) handleReparseDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, err := os.Stat(existing.FilePath); err != nil {
+		s.logger.Error("stat raw doc file failed", "path", existing.FilePath, "err", err)
+		writeError(w, http.StatusNotFound, "未找到原始文档文件，无法重新解析")
+		return
+	}
+
+	if existing.FileType == "pdf" {
+		if err := s.store.UpdateDocumentParseState(r.Context(), kbID, docID, db.ParseStatusPending, "排队中", "", ""); err != nil {
+			s.logger.Error("reset pdf state for reparse failed", "doc_id", docID, "err", err)
+			writeError(w, http.StatusInternalServerError, "重新排队解析失败")
+			return
+		}
+		existing.ParseStatus = db.ParseStatusPending
+		existing.ParseProgress = "排队中"
+		existing.ParseError = ""
+		existing.ParseEngine = ""
+		if s.parseWorker != nil {
+			s.parseWorker.Enqueue(ParseJob{KBID: kbID, DocID: docID})
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"data": existing,
+			"meta": map[string]any{
+				"queued":     true,
+				"latency_ms": time.Since(start).Milliseconds(),
+			},
+		})
+		return
+	}
+
 	rawBytes, err := os.ReadFile(existing.FilePath)
 	if err != nil {
 		s.logger.Error("read raw doc file failed", "path", existing.FilePath, "err", err)
@@ -347,9 +452,9 @@ func (s *Server) handleReparseDoc(w http.ResponseWriter, r *http.Request) {
 		filename = filename + "." + existing.FileType
 	}
 	assetPrefix := fmt.Sprintf("/api/kbs/%s/docs/%s/assets", kbID, docID)
-	pdfCfg := s.loadPDFParserConfig(r.Context())
+	pdfCfg, _, _ := s.resolveEffectivePDFParserConfig(r.Context())
 
-	parsed, err := parser.ParseWithOptions(filename, rawBytes, parser.ParseOptions{
+	parsed, err := s.parseDoc(filename, rawBytes, parser.ParseOptions{
 		Context:        r.Context(),
 		AssetURLPrefix: assetPrefix,
 		PDFParser:      pdfCfg,
@@ -386,6 +491,11 @@ func (s *Server) handleReparseDoc(w http.ResponseWriter, r *http.Request) {
 	existing.ContentMD = parsed.ContentMD
 	existing.Outline = parsed.Outline
 	existing.CharCount = parsed.CharCount
+	existing.SectionCount = len(parsed.Sections)
+	existing.ParseEngine = parsed.EngineUsed
+	if existing.ParseEngine == "" {
+		existing.ParseEngine = parser.PDFModeBuiltin
+	}
 	if err := s.store.UpdateDocumentContentAndSections(r.Context(), existing, parsed.Sections); err != nil {
 		if tmpAssetsDir != "" {
 			_ = os.RemoveAll(tmpAssetsDir)
@@ -423,6 +533,8 @@ func (s *Server) handleReparseDoc(w http.ResponseWriter, r *http.Request) {
 		"meta": map[string]any{
 			"asset_count": len(parsed.Assets),
 			"pdf_mode":    pdfCfg.Mode,
+			"engine_used": parsed.EngineUsed,
+			"auto_note":   parsed.AutoNote,
 			"latency_ms":  time.Since(start).Milliseconds(),
 		},
 	})
@@ -560,6 +672,9 @@ func isSafeAssetFilename(name string) bool {
 func (s *Server) handleDeleteDoc(w http.ResponseWriter, r *http.Request) {
 	kbID := r.PathValue("kb_id")
 	docID := r.PathValue("doc_id")
+	if s.parseWorker != nil {
+		s.parseWorker.CancelDoc(docID)
+	}
 	filePath, err := s.store.DeleteDocument(r.Context(), kbID, docID)
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "文档不存在")

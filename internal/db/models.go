@@ -26,20 +26,31 @@ type OutlineItem struct {
 	CharCount int    `json:"char_count"`
 }
 
+const (
+	ParseStatusPending = "pending"
+	ParseStatusParsing = "parsing"
+	ParseStatusReady   = "ready"
+	ParseStatusFailed  = "failed"
+)
+
 // Document represents a stored knowledge base document.
 type Document struct {
-	ID           string        `json:"id"`
-	KBID         string        `json:"kb_id"`
-	Title        string        `json:"title"`
-	FileType     string        `json:"file_type"`
-	FileSize     int64         `json:"file_size"`
-	FilePath     string        `json:"-"`
-	ContentHash  string        `json:"content_hash"`
-	ContentMD    string        `json:"content_md,omitempty"`
-	Outline      []OutlineItem `json:"outline"`
-	CharCount    int           `json:"char_count"`
-	SectionCount int           `json:"section_count"`
-	CreatedAt    time.Time     `json:"created_at"`
+	ID            string        `json:"id"`
+	KBID          string        `json:"kb_id"`
+	Title         string        `json:"title"`
+	FileType      string        `json:"file_type"`
+	FileSize      int64         `json:"file_size"`
+	FilePath      string        `json:"-"`
+	ContentHash   string        `json:"content_hash"`
+	ContentMD     string        `json:"content_md,omitempty"`
+	Outline       []OutlineItem `json:"outline"`
+	CharCount     int           `json:"char_count"`
+	SectionCount  int           `json:"section_count"`
+	ParseStatus   string        `json:"parse_status"`
+	ParseProgress string        `json:"parse_progress"`
+	ParseError    string        `json:"parse_error"`
+	ParseEngine   string        `json:"parse_engine"`
+	CreatedAt     time.Time     `json:"created_at"`
 }
 
 // DocSection represents one natural structural section of a document.

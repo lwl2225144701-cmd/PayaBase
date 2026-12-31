@@ -474,6 +474,104 @@ func TestPDFPageHeadingsStillAllowHeuristicSubheadingsAndLongTableHeaderPreserve
 	}
 }
 
+func TestAdaptivePDFQualityAndAutoRouting(t *testing.T) {
+	// 1. Clean digital PDF stays on builtin Go (0 external calls).
+	cleanCalls := 0
+	mockService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cleanCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"markdown": "# Enhanced Output\n\nRecovered text from MinerU.",
+		})
+	}))
+	defer mockService.Close()
+
+	cleanPDF := buildMinimalPDF("PayaBase clean digital PDF with normal English text and spaces.")
+	parsed, err := ParseWithOptions("clean.pdf", cleanPDF, ParseOptions{
+		PDFParser: PDFParserConfig{
+			Mode:           PDFModeAuto,
+			FallbackEngine: PDFFallbackMinerU,
+			Endpoint:       mockService.URL,
+		},
+	})
+	if err != nil {
+		t.Fatalf("clean auto parse failed: %v", err)
+	}
+	if cleanCalls != 0 {
+		t.Errorf("expected 0 external calls for clean digital PDF, got %d", cleanCalls)
+	}
+	if parsed.EngineUsed != PDFModeBuiltin {
+		t.Errorf("expected EngineUsed=builtin, got %q", parsed.EngineUsed)
+	}
+
+	// 2. Scanned (empty text layer) PDF automatically escalates to MinerU without manual switching.
+	scannedPDF := buildMinimalPDF("")
+	parsedScan, err := ParseWithOptions("scan.pdf", scannedPDF, ParseOptions{
+		PDFParser: PDFParserConfig{
+			Mode:           PDFModeAuto,
+			FallbackEngine: PDFFallbackMinerU,
+			Endpoint:       mockService.URL,
+		},
+	})
+	if err != nil {
+		t.Fatalf("scanned auto parse failed: %v", err)
+	}
+	if cleanCalls != 1 {
+		t.Errorf("expected 1 auto-escalated external call for scanned PDF, got %d", cleanCalls)
+	}
+	if parsedScan.EngineUsed != PDFModeMinerU || !strings.Contains(parsedScan.ContentMD, "Recovered text from MinerU") {
+		t.Errorf("expected auto-upgrade to mineru, got engine=%q md=%q", parsedScan.EngineUsed, parsedScan.ContentMD)
+	}
+
+	// 3. Quality assessor detects garbled math/formula glyphs and glued English words.
+	garbledReport := AssessPDFBuiltinQuality(pdfExtractStats{
+		Markdown:       "Formula output: \ufffd(p;\ufffdp)=\ufffd\ufffdXq2 pw(p;q)Fi-1q\ufffd\ufffdDi-1q\ufffddp",
+		TotalPages:     1,
+		ExtractedPages: 1,
+	})
+	if !garbledReport.NeedsUpgrade {
+		t.Errorf("expected NeedsUpgrade=true for garbled U+FFFD formula text, got %+v", garbledReport)
+	}
+
+	gluedReport := AssessPDFBuiltinQuality(pdfExtractStats{
+		Markdown:       "performedtemporalcostaggregationmatchesaredeterminedusingthewinnertakesall and thealgorithmdeterminesanothersetofmatches and disparityestimatescanbeusedtoguide",
+		TotalPages:     1,
+		ExtractedPages: 1,
+	})
+	if !gluedReport.NeedsUpgrade {
+		t.Errorf("expected NeedsUpgrade=true for severely glued academic PDF text, got %+v", gluedReport)
+	}
+
+	// 4. Graceful degradation: if fallback errors on a degraded-but-readable PDF, keep builtin text.
+	failingService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+	}))
+	defer failingService.Close()
+
+	gluedPDF := buildMinimalPDF("performedtemporalcostaggregationmatchesaredeterminedusingthewinnertakesall thealgorithmdeterminesanothersetofmatches disparityestimatescanbeusedtoguidematching")
+	degraded, err := ParseWithOptions("glued.pdf", gluedPDF, ParseOptions{
+		PDFParser: PDFParserConfig{
+			Mode:           PDFModeAuto,
+			FallbackEngine: PDFFallbackMinerU,
+			Endpoint:       failingService.URL,
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected graceful fallback to builtin when enhanced engine fails on readable PDF, got err=%v", err)
+	}
+	if degraded.EngineUsed != PDFModeBuiltin {
+		t.Errorf("expected EngineUsed=builtin on graceful fallback, got %q", degraded.EngineUsed)
+	}
+
+	// 5. Friendly Chinese error detection when default model does not support images.
+	if !isVisionUnsupportedResponse(400, `{"error":{"message":"This model does not support image_url inputs"}}`) {
+		t.Errorf("expected image_url 400 error to be recognized as vision-unsupported")
+	}
+	if isVisionUnsupportedResponse(500, `internal server error`) {
+		t.Errorf("500 server error must not be misclassified as vision-unsupported")
+	}
+}
+
 // buildMinimalPDF constructs a valid single-page PDF 1.4 binary in memory.
 func buildMinimalPDF(text string) []byte {
 	stream := ""

@@ -15,8 +15,6 @@ import type {
   KnowledgeBase,
   ModelFormPayload,
   ModelView,
-  PDFParserSettings,
-  PDFParserSettingsPayload,
   ScopeMeta,
   SearchResponse,
   ToolTraceItem,
@@ -166,7 +164,17 @@ export const api = {
   uploadDoc: async (
     kbId: string,
     file: File
-  ): Promise<{ data: DocumentItem; meta: { duplicate: boolean; latency_ms: number } }> => {
+  ): Promise<{
+    data: DocumentItem;
+    meta: {
+      duplicate: boolean;
+      queued?: boolean;
+      retried?: boolean;
+      latency_ms: number;
+      engine_used?: string;
+      auto_note?: string;
+    };
+  }> => {
     const form = new FormData();
     form.append("file", file);
     const resp = await fetch(`/api/kbs/${encodeURIComponent(kbId)}/docs`, {
@@ -176,15 +184,30 @@ export const api = {
     });
     const json = (await resp.json()) as {
       data?: DocumentItem;
-      meta?: { duplicate: boolean; latency_ms: number };
+      meta?: {
+        duplicate: boolean;
+        queued?: boolean;
+        retried?: boolean;
+        latency_ms: number;
+        engine_used?: string;
+        auto_note?: string;
+      };
       error?: string;
     };
     if (!resp.ok || !json.data) {
       throw new APIError(resp.status, json.error || `上传失败 (HTTP ${resp.status})`);
     }
+    const isQueued = resp.status === 202 || json.meta?.queued === true;
     return {
       data: json.data,
-      meta: json.meta ?? { duplicate: false, latency_ms: 0 },
+      meta: {
+        duplicate: json.meta?.duplicate ?? false,
+        queued: isQueued,
+        retried: json.meta?.retried,
+        latency_ms: json.meta?.latency_ms ?? 0,
+        engine_used: json.meta?.engine_used,
+        auto_note: json.meta?.auto_note,
+      },
     };
   },
   deleteDoc: (kbId: string, docId: string) =>
@@ -197,7 +220,14 @@ export const api = {
     docId: string
   ): Promise<{
     data: DocumentItem;
-    meta: { asset_count: number; pdf_mode: string; latency_ms: number };
+    meta: {
+      asset_count?: number;
+      queued?: boolean;
+      pdf_mode?: string;
+      engine_used?: string;
+      auto_note?: string;
+      latency_ms: number;
+    };
   }> => {
     const resp = await fetch(
       `/api/kbs/${encodeURIComponent(kbId)}/docs/${encodeURIComponent(docId)}/reparse`,
@@ -205,28 +235,28 @@ export const api = {
     );
     const json = (await resp.json()) as {
       data?: DocumentItem;
-      meta?: { asset_count: number; pdf_mode: string; latency_ms: number };
+      meta?: {
+        asset_count?: number;
+        queued?: boolean;
+        pdf_mode?: string;
+        engine_used?: string;
+        auto_note?: string;
+        latency_ms: number;
+      };
       error?: string;
     };
     if (!resp.ok || !json.data) {
       throw new APIError(resp.status, json.error || `重新解析失败 (HTTP ${resp.status})`);
     }
+    const isQueued = resp.status === 202 || json.meta?.queued === true;
     return {
       data: json.data,
-      meta: json.meta ?? { asset_count: 0, pdf_mode: "builtin", latency_ms: 0 },
+      meta: {
+        ...(json.meta ?? { latency_ms: 0 }),
+        queued: isQueued,
+      },
     };
   },
-  getPDFParserSettings: () => request<PDFParserSettings>("/api/settings/pdf-parser"),
-  updatePDFParserSettings: (payload: PDFParserSettingsPayload) =>
-    request<PDFParserSettings>("/api/settings/pdf-parser", {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
-  testPDFParserSettings: (payload: PDFParserSettingsPayload) =>
-    request<ConnectionTestResult>("/api/settings/pdf-parser/test", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
   searchKB: (kbId: string, query: string, limit = 10, docId = "") =>
     request<SearchResponse>(`/api/kbs/${encodeURIComponent(kbId)}/search`, {
       method: "POST",

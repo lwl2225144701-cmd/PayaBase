@@ -119,6 +119,7 @@ func TestDeliverablesLifecycleStaleSignatureAndFallback(t *testing.T) {
 		MaxUploadSize: 10 << 20,
 	}
 	srv := New(cfg, store, slog.New(slog.NewTextHandler(io.Discard, nil)), WithOllamaDiscoverer(llm.NewOllamaDiscoverer("")))
+	defer srv.Close()
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 	client := ts.Client()

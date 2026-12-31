@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -20,35 +21,66 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ledongthuc/pdf"
 )
 
 const (
-	PDFModeBuiltin = "builtin"
-	PDFModeMinerU  = "mineru" // MinerU / Docling-Serve / compatible HTTP PDF-to-Markdown service
-	PDFModeVLM     = "vlm"    // Vision LLM (OpenAI-compatible multimodal chat/completions)
+	PDFModeAuto    = "auto"    // Default: fast pure Go first, auto-upgrade to MinerU/VLM when scanned/garbled/failed
+	PDFModeBuiltin = "builtin" // Always pure Go only (never call external services)
+	PDFModeMinerU  = "mineru"  // Force MinerU / Docling-Serve / compatible HTTP PDF-to-Markdown service
+	PDFModeVLM     = "vlm"     // Force Vision LLM (OpenAI-compatible multimodal chat/completions)
+
+	PDFFallbackAuto   = "auto"   // Auto-discover available vision model or configured endpoint
+	PDFFallbackMinerU = "mineru" // Explicitly use MinerU / Docling when auto-upgrade triggers
+	PDFFallbackVLM    = "vlm"    // Explicitly use VLM when auto-upgrade triggers
+	PDFFallbackNone   = "none"   // Never auto-upgrade
 )
 
-// PDFParserConfig configures the optional enhanced PDF parser pipeline.
-// Default Mode is "builtin" (zero-dependency pure Go).
+// PDFParserConfig configures the adaptive/enhanced PDF parser pipeline.
+// Default Mode is "auto" (fast pure Go for clean digital PDFs, auto-escalate on scan/garble).
 type PDFParserConfig struct {
-	Mode       string `json:"mode"`        // builtin | mineru | vlm
-	Endpoint   string `json:"endpoint"`    // HTTP service URL (MinerU/Docling) or OpenAI-compatible Base URL (VLM)
-	APIKey     string `json:"api_key"`     // Optional Bearer token (never returned raw to frontend)
-	ModelName  string `json:"model_name"`  // VLM model name (e.g. gpt-4o-mini, Qwen/Qwen2.5-VL-72B-Instruct)
-	MaxPages   int    `json:"max_pages"`   // Safety cap for VLM page rendering (default 12)
-	TimeoutSec int    `json:"timeout_sec"` // HTTP timeout in seconds (default 120)
+	Mode           string `json:"mode"`            // auto (default) | builtin | mineru | vlm
+	FallbackEngine string `json:"fallback_engine"` // auto | mineru | vlm | none (used in auto mode)
+	Endpoint       string `json:"endpoint"`        // HTTP service URL (MinerU/Docling) or OpenAI-compatible Base URL (VLM)
+	APIKey         string `json:"api_key"`         // Optional Bearer token (never returned raw to frontend)
+	ModelName      string `json:"model_name"`      // VLM model name (e.g. gpt-4o-mini, Qwen/Qwen2.5-VL-72B-Instruct)
+	MaxPages       int    `json:"max_pages"`       // Safety cap for VLM page rendering (default 12)
+	TimeoutSec     int    `json:"timeout_sec"`     // HTTP timeout in seconds (default 120)
+}
+
+// PDFQualityReport summarizes the fast built-in extraction health check used for adaptive routing.
+type PDFQualityReport struct {
+	TotalPages     int
+	ExtractedPages int
+	FailedPages    int
+	CharCount      int
+	GarbledCount   int
+	GarbledRatio   float64
+	GluedTokens    int
+	NeedsUpgrade   bool
+	Reason         string
 }
 
 // Normalize applies safe defaults to PDFParserConfig.
 func (c PDFParserConfig) Normalize() PDFParserConfig {
 	c.Mode = strings.ToLower(strings.TrimSpace(c.Mode))
 	switch c.Mode {
-	case PDFModeMinerU, PDFModeVLM:
+	case PDFModeAuto, PDFModeBuiltin, PDFModeMinerU, PDFModeVLM:
 	default:
-		c.Mode = PDFModeBuiltin
+		c.Mode = PDFModeAuto
+	}
+	c.FallbackEngine = strings.ToLower(strings.TrimSpace(c.FallbackEngine))
+	switch c.FallbackEngine {
+	case PDFFallbackAuto, PDFFallbackMinerU, PDFFallbackVLM, PDFFallbackNone:
+	default:
+		if c.Mode == PDFModeBuiltin {
+			c.FallbackEngine = PDFFallbackNone
+		} else {
+			c.FallbackEngine = PDFFallbackAuto
+		}
 	}
 	c.Endpoint = strings.TrimRight(strings.TrimSpace(c.Endpoint), "/")
 	c.ModelName = strings.TrimSpace(c.ModelName)
@@ -83,13 +115,107 @@ func DetectPDFRenderer() string {
 	return "none"
 }
 
+var (
+	pdfURLStripRe    = regexp.MustCompile(`(?i)\b(?:https?://|www\.)\S+`)
+	pdfGluedRunRe    = regexp.MustCompile(`[A-Za-z]{28,}`)
+	pdfPageHeaderRe  = regexp.MustCompile(`(?m)^## 第 \d+ 页\s*$`)
+)
+
+// AssessPDFBuiltinQuality inspects pure-Go PDF extraction results in <1ms to decide
+// whether a PDF is a clean digital document or needs adaptive escalation (MinerU / VLM).
+func AssessPDFBuiltinQuality(stats pdfExtractStats) PDFQualityReport {
+	r := PDFQualityReport{
+		TotalPages:     stats.TotalPages,
+		ExtractedPages: stats.ExtractedPages,
+		FailedPages:    len(stats.FailedPages),
+	}
+
+	if stats.DecodeFailed {
+		r.NeedsUpgrade = true
+		r.Reason = fmt.Sprintf("存在 %d 页字体/编码解析异常", len(stats.FailedPages))
+		return r
+	}
+
+	body := strings.TrimSpace(pdfPageHeaderRe.ReplaceAllString(stats.Markdown, ""))
+	if body == "" || stats.ExtractedPages == 0 {
+		r.NeedsUpgrade = true
+		r.Reason = "纯扫描图片 PDF"
+		return r
+	}
+
+	nonWS := 0
+	garbled := 0
+	for _, ch := range body {
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+			continue
+		}
+		nonWS++
+		if ch == '\ufffd' || (ch >= 0xE000 && ch <= 0xF8FF) {
+			garbled++
+		}
+	}
+	r.CharCount = nonWS
+	r.GarbledCount = garbled
+	if nonWS > 0 {
+		r.GarbledRatio = float64(garbled) / float64(nonWS)
+	}
+
+	// Count abnormally glued pure-ASCII letter runs (>= 28 chars without spaces/hyphens),
+	// a strong indicator of missing glyph widths in complex formula/academic PDFs.
+	cleanedForGlued := pdfURLStripRe.ReplaceAllString(body, " ")
+	r.GluedTokens = len(pdfGluedRunRe.FindAllString(cleanedForGlued, -1))
+
+	switch {
+	case stats.TotalPages >= 2 && (float64(stats.ExtractedPages)/float64(stats.TotalPages) < 0.5 || nonWS/stats.TotalPages < 35):
+		r.NeedsUpgrade = true
+		r.Reason = "图文扫描或文字极稀疏 PDF"
+	case len(stats.FailedPages) > 0:
+		r.NeedsUpgrade = true
+		r.Reason = fmt.Sprintf("存在 %d 页字体解码异常", len(stats.FailedPages))
+	case (garbled >= 4 && r.GarbledRatio >= 0.005) || garbled >= 12:
+		r.NeedsUpgrade = true
+		r.Reason = "检测到数学公式或字体乱码"
+	case r.GluedTokens >= 3 || (r.GluedTokens >= 2 && nonWS < 4000):
+		r.NeedsUpgrade = true
+		r.Reason = "检测到复杂公式或英文排版粘连"
+	}
+	return r
+}
+
+func resolveAutoFallbackTarget(cfg PDFParserConfig) string {
+	if cfg.FallbackEngine == PDFFallbackNone || cfg.Endpoint == "" {
+		return ""
+	}
+	if cfg.FallbackEngine == PDFFallbackMinerU {
+		return PDFModeMinerU
+	}
+	if cfg.FallbackEngine == PDFFallbackVLM {
+		if cfg.ModelName != "" {
+			return PDFModeVLM
+		}
+		return ""
+	}
+	// FallbackEngine == "auto": infer from configured fields.
+	if cfg.ModelName != "" {
+		return PDFModeVLM
+	}
+	return PDFModeMinerU
+}
+
+func reportProgress(cb func(done, total int, stage string), done, total int, stage string) {
+	if cb != nil {
+		cb(done, total, stage)
+	}
+}
+
 func extractPDFEnhanced(
 	ctx context.Context,
 	filename string,
 	data []byte,
 	cfg PDFParserConfig,
 	assetURLPrefix string,
-) (string, []ExtractedAsset, error) {
+	onProgress func(done, total int, stage string),
+) (string, []ExtractedAsset, string, string, error) {
 	cfg = cfg.Normalize()
 	if ctx == nil {
 		ctx = context.Background()
@@ -98,17 +224,72 @@ func extractPDFEnhanced(
 	switch cfg.Mode {
 	case PDFModeMinerU:
 		if cfg.Endpoint == "" {
-			return "", nil, errors.New("未配置 MinerU / Docling HTTP 解析服务地址")
+			return "", nil, PDFModeMinerU, "", errors.New("未配置 MinerU / Docling HTTP 解析服务地址")
 		}
-		return parsePDFViaHTTPService(ctx, filename, data, cfg, assetURLPrefix)
+		reportProgress(onProgress, 0, 0, "正在版面增强解析")
+		md, assets, err := parsePDFViaHTTPService(ctx, filename, data, cfg, assetURLPrefix)
+		return md, assets, PDFModeMinerU, "已按配置使用 MinerU / Docling 解析", err
 	case PDFModeVLM:
 		if cfg.Endpoint == "" || cfg.ModelName == "" {
-			return "", nil, errors.New("VLM 视觉解析模式需要配置接口地址与模型名称")
+			return "", nil, PDFModeVLM, "", errors.New("VLM 视觉解析模式需要配置接口地址与模型名称")
 		}
-		return parsePDFViaVLM(ctx, data, cfg)
-	default:
+		md, assets, err := parsePDFViaVLM(ctx, data, cfg, onProgress)
+		return md, assets, PDFModeVLM, "已按配置使用视觉模型（VLM）解析", err
+	case PDFModeBuiltin:
+		reportProgress(onProgress, 0, 0, "正在提取 PDF 文本")
 		md, err := extractPDFMarkdown(data)
-		return md, nil, err
+		return md, nil, PDFModeBuiltin, "使用内置纯 Go 解析", err
+	default:
+		// PDFModeAuto: fast pure Go probe first, auto-upgrade only when needed.
+		reportProgress(onProgress, 0, 0, "正在解析 PDF 文本")
+		stats, builtinErr := extractPDFMarkdownWithStats(data)
+		if builtinErr != nil && !stats.DecodeFailed {
+			// Invalid/corrupt non-PDF file — fail fast without invoking external engines.
+			return "", nil, PDFModeBuiltin, "", builtinErr
+		}
+
+		report := AssessPDFBuiltinQuality(stats)
+		if !report.NeedsUpgrade {
+			return stats.Markdown, nil, PDFModeBuiltin, "电子版文字清晰，已自动采用内置极速解析", nil
+		}
+
+		fallbackKind := resolveAutoFallbackTarget(cfg)
+		if fallbackKind == "" {
+			if builtinErr != nil {
+				return "", nil, PDFModeBuiltin, "", builtinErr
+			}
+			if strings.TrimSpace(stats.Markdown) == "" {
+				return "", nil, PDFModeBuiltin, "", nil
+			}
+			return stats.Markdown, nil, PDFModeBuiltin, fmt.Sprintf("检测到%s（未配置增强兜底，已保留内置解析结果）", report.Reason), nil
+		}
+
+		var (
+			enhMD     string
+			enhAssets []ExtractedAsset
+			enhErr    error
+			label     string
+		)
+		if fallbackKind == PDFModeMinerU {
+			label = "MinerU / Docling"
+			reportProgress(onProgress, 0, 0, "正在版面增强解析")
+			enhMD, enhAssets, enhErr = parsePDFViaHTTPService(ctx, filename, data, cfg, assetURLPrefix)
+		} else {
+			label = "视觉模型 VLM"
+			enhMD, enhAssets, enhErr = parsePDFViaVLM(ctx, data, cfg, onProgress)
+		}
+		if enhErr == nil && strings.TrimSpace(enhMD) != "" {
+			return enhMD, enhAssets, fallbackKind, fmt.Sprintf("检测到%s，已自动切换 %s 完成解析", report.Reason, label), nil
+		}
+
+		// Graceful degradation: if built-in already extracted readable text, keep it instead of failing upload.
+		if strings.TrimSpace(stats.Markdown) != "" {
+			return stats.Markdown, nil, PDFModeBuiltin, fmt.Sprintf("检测到%s，但 %s 暂不可用，已自动回退内置解析", report.Reason, label), nil
+		}
+		if enhErr != nil {
+			return "", nil, fallbackKind, "", fmt.Errorf("检测到%s，自动调用 %s 失败: %w", report.Reason, label, enhErr)
+		}
+		return "", nil, fallbackKind, "", nil
 	}
 }
 
@@ -162,7 +343,7 @@ func parsePDFViaHTTPService(
 		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	}
 
-	client := &http.Client{Timeout: time.Duration(cfg.TimeoutSec) * time.Second}
+	client := newPDFHTTPClient(cfg.Endpoint, time.Duration(cfg.TimeoutSec)*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", nil, fmt.Errorf("调用外部 PDF 解析服务失败: %w", err)
@@ -397,7 +578,13 @@ const vlmPageSystemPrompt = `你是一个高精度文档版面解析引擎。请
 
 const vlmMaxConcurrency = 3
 
-func parsePDFViaVLM(ctx context.Context, data []byte, cfg PDFParserConfig) (string, []ExtractedAsset, error) {
+func parsePDFViaVLM(
+	ctx context.Context,
+	data []byte,
+	cfg PDFParserConfig,
+	onProgress func(done, total int, stage string),
+) (string, []ExtractedAsset, error) {
+	reportProgress(onProgress, 0, 0, "正在渲染 PDF 页面")
 	pagePNGs, totalPages, err := renderPDFPagesToPNG(ctx, data, cfg.MaxPages)
 	if err != nil {
 		return "", nil, err
@@ -406,7 +593,10 @@ func parsePDFViaVLM(ctx context.Context, data []byte, cfg PDFParserConfig) (stri
 		return "", nil, errors.New("未能从 PDF 渲染出有效页面图像")
 	}
 
-	pageResults := make([]string, len(pagePNGs))
+	renderTotal := len(pagePNGs)
+	reportProgress(onProgress, 0, renderTotal, fmt.Sprintf("正在视觉解析第 0/%d 页", renderTotal))
+
+	pageResults := make([]string, renderTotal)
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -414,6 +604,7 @@ func parsePDFViaVLM(ctx context.Context, data []byte, cfg PDFParserConfig) (stri
 	var wg sync.WaitGroup
 	var errOnce sync.Once
 	var firstErr error
+	var completed atomic.Int32
 
 	for idx, pngBytes := range pagePNGs {
 		wg.Add(1)
@@ -438,6 +629,8 @@ func parsePDFViaVLM(ctx context.Context, data []byte, cfg PDFParserConfig) (stri
 				return
 			}
 			pageResults[i] = strings.TrimSpace(stripOuterMarkdownFence(md))
+			done := int(completed.Add(1))
+			reportProgress(onProgress, done, renderTotal, fmt.Sprintf("正在视觉解析第 %d/%d 页", done, renderTotal))
 		}(idx, pngBytes)
 	}
 	wg.Wait()
@@ -460,7 +653,7 @@ func parsePDFViaVLM(ctx context.Context, data []byte, cfg PDFParserConfig) (stri
 	}
 
 	if totalPages > len(pagePNGs) {
-		sections = append(sections, fmt.Sprintf("> 注：当前文档共 %d 页，按 VLM 解析页数上限已解析前 %d 页（可在「设置 → PDF 增强解析」调整页数上限）。", totalPages, len(pagePNGs)))
+		sections = append(sections, fmt.Sprintf("> 注：当前文档共 %d 页，按 VLM 解析页数上限已解析前 %d 页。", totalPages, len(pagePNGs)))
 	}
 
 	return strings.Join(sections, "\n\n"), nil, nil
@@ -518,11 +711,15 @@ func callVisionModelForPage(
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "PayaBase/2.0")
 	if cfg.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	}
+	if isOpenCodeEndpoint(endpoint) {
+		req.Header.Set("x-opencode-session", fmt.Sprintf("ses_pdf_%d_p%d", time.Now().UnixNano(), pageNo))
+	}
 
-	client := &http.Client{Timeout: time.Duration(cfg.TimeoutSec) * time.Second}
+	client := newPDFHTTPClient(endpoint, time.Duration(cfg.TimeoutSec)*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -535,6 +732,9 @@ func callVisionModelForPage(
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := strings.TrimSpace(string(respBytes))
+		if isVisionUnsupportedResponse(resp.StatusCode, msg) {
+			return "", fmt.Errorf("当前默认模型（%s）不支持识图，请在「模型与连接设置」切换支持视觉的多模态模型后重试", cfg.ModelName)
+		}
 		if len(msg) > 220 {
 			msg = msg[:220] + "..."
 		}
@@ -731,4 +931,47 @@ func probePDFPageCount(data []byte) (n int) {
 		return 0
 	}
 	return r.NumPage()
+}
+
+func isOpenCodeEndpoint(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "opencode.ai" || strings.HasSuffix(host, ".opencode.ai")
+}
+
+func isVisionUnsupportedResponse(statusCode int, body string) bool {
+	if statusCode != http.StatusBadRequest && statusCode != http.StatusUnprocessableEntity {
+		return false
+	}
+	lower := strings.ToLower(body)
+	for _, needle := range []string{
+		"image_url",
+		"does not support image",
+		"not support image",
+		"does not support vision",
+		"not support vision",
+		"multimodal",
+		"unknown variant",
+		"content must be a string",
+		"expected a string",
+		"cannot read image",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func newPDFHTTPClient(endpoint string, timeout time.Duration) *http.Client {
+	lower := strings.ToLower(strings.TrimSpace(endpoint))
+	if strings.Contains(lower, "://localhost") || strings.Contains(lower, "://127.0.0.1") {
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.Proxy = nil // Avoid system proxy hijacking localhost Ollama / MinerU / Docling.
+		return &http.Client{Timeout: timeout, Transport: tr}
+	}
+	return &http.Client{Timeout: timeout}
 }

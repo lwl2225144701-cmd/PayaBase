@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS documents (
     outline_json TEXT NOT NULL DEFAULT '[]',
     char_count   INTEGER NOT NULL DEFAULT 0,
     section_count INTEGER NOT NULL DEFAULT 0,
+    parse_status   TEXT NOT NULL DEFAULT 'ready',
+    parse_progress TEXT NOT NULL DEFAULT '',
+    parse_error    TEXT NOT NULL DEFAULT '',
+    parse_engine   TEXT NOT NULL DEFAULT '',
     created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(kb_id, content_hash)
 );

@@ -86,7 +86,7 @@ export function WorkspacePage() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { theme, toggleTheme } = useTheme();
-  const { t, toggleLocale } = useI18n();
+  const { locale, t, toggleLocale } = useI18n();
 
   const studioTabs: { id: StudioTab; label: string }[] = useMemo(
     () => [
@@ -267,8 +267,71 @@ export function WorkspacePage() {
     }
   }, []);
 
+  const prevDocStatusRef = useRef<Map<string, string>>(new Map());
+  const prevDocStatusKbRef = useRef<string>("");
+
+  const applyDocListUpdate = useCallback(
+    (kbId: string, list: DocumentItem[], notifyTransitions: boolean) => {
+      if (prevDocStatusKbRef.current !== kbId) {
+        prevDocStatusRef.current = new Map(list.map((d) => [d.id, d.parse_status || "ready"]));
+        prevDocStatusKbRef.current = kbId;
+      } else if (notifyTransitions) {
+        const prevMap = prevDocStatusRef.current;
+        let finishedCount = 0;
+        for (const d of list) {
+          const prevStatus = prevMap.get(d.id);
+          const nextStatus = d.parse_status || "ready";
+          if (
+            (prevStatus === "pending" || prevStatus === "parsing") &&
+            nextStatus === "ready"
+          ) {
+            finishedCount++;
+            const suffix =
+              d.parse_engine === "vlm"
+                ? locale === "zh"
+                  ? "（已自动视觉识图）"
+                  : " (vision fallback)"
+                : "";
+            toast(
+              locale === "zh"
+                ? `《${d.title}》解析完成${suffix}`
+                : `${d.title} parsed${suffix}`,
+              "success"
+            );
+          } else if (
+            (prevStatus === "pending" || prevStatus === "parsing") &&
+            nextStatus === "failed"
+          ) {
+            finishedCount++;
+            toast(
+              locale === "zh"
+                ? `《${d.title}》解析失败：${d.parse_error || "请重试"}`
+                : `${d.title} failed: ${d.parse_error || "please retry"}`,
+              "error"
+            );
+          }
+        }
+        prevDocStatusRef.current = new Map(list.map((d) => [d.id, d.parse_status || "ready"]));
+        if (finishedCount > 0) {
+          void loadKBsAndConvs();
+        }
+      } else {
+        prevDocStatusRef.current = new Map(list.map((d) => [d.id, d.parse_status || "ready"]));
+      }
+
+      setDocs(list);
+      const validSet = new Set(list.map((d) => d.id));
+      const currentScope = (scopedDocIdsByKB[kbId] ?? []).filter((id) => validSet.has(id));
+      if (currentScope.length !== (scopedDocIdsByKB[kbId] ?? []).length) {
+        setScopedDocIdsByKB((prev) => ({ ...prev, [kbId]: currentScope }));
+      }
+      return currentScope;
+    },
+    [scopedDocIdsByKB, locale, toast, loadKBsAndConvs]
+  );
+
   const loadDocsForKB = useCallback(
-    async (kbId: string) => {
+    async (kbId: string, silent = false) => {
       if (!kbId) {
         setDocs([]);
         setDeliverables({});
@@ -276,19 +339,32 @@ export function WorkspacePage() {
       }
       try {
         const list = await api.listDocs(kbId);
-        setDocs(list);
-        const validSet = new Set(list.map((d) => d.id));
-        const currentScope = (scopedDocIdsByKB[kbId] ?? []).filter((id) => validSet.has(id));
-        if (currentScope.length !== (scopedDocIdsByKB[kbId] ?? []).length) {
-          setScopedDocIdsByKB((prev) => ({ ...prev, [kbId]: currentScope }));
+        const currentScope = applyDocListUpdate(kbId, list, silent);
+        if (!silent) {
+          await loadDeliverablesForKB(kbId, currentScope);
         }
-        await loadDeliverablesForKB(kbId, currentScope);
       } catch (err) {
-        toast(err instanceof Error ? err.message : t.errLoadDocs, "error");
+        if (!silent) {
+          toast(err instanceof Error ? err.message : t.errLoadDocs, "error");
+        }
       }
     },
-    [scopedDocIdsByKB, loadDeliverablesForKB, toast, t.errLoadDocs]
+    [applyDocListUpdate, loadDeliverablesForKB, toast, t.errLoadDocs]
   );
+
+  // Smart on-demand 1.5s polling: active ONLY while the current KB has pending/parsing documents.
+  const hasInFlightDocs = useMemo(
+    () => docs.some((d) => d.parse_status === "pending" || d.parse_status === "parsing"),
+    [docs]
+  );
+
+  useEffect(() => {
+    if (!activeKbId || !hasInFlightDocs) return;
+    const timer = window.setInterval(() => {
+      void loadDocsForKB(activeKbId, true);
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [activeKbId, hasInFlightDocs, loadDocsForKB]);
 
   // Reload docs & reset citation popover when active KB changes
   // Reset active chat to Welcome Hub whenever active KB changes
@@ -366,14 +442,24 @@ export function WorkspacePage() {
 
     setUploading(true);
     let okCount = 0;
+    let queuedCount = 0;
     let dupCount = 0;
     let totalMS = 0;
+    const autoUpgradeNotes: string[] = [];
     try {
       for (const file of files) {
         try {
           const res = await api.uploadDoc(activeKbId, file);
-          if (res.meta.duplicate) dupCount++;
-          else okCount++;
+          if (res.meta.duplicate) {
+            dupCount++;
+          } else if (res.meta.queued) {
+            queuedCount++;
+          } else {
+            okCount++;
+            if (res.meta.engine_used && res.meta.engine_used !== "builtin" && res.meta.auto_note) {
+              autoUpgradeNotes.push(`${file.name}：${res.meta.auto_note}`);
+            }
+          }
           totalMS += res.meta.latency_ms;
         } catch (err) {
           toast(`${file.name}：${err instanceof Error ? err.message : t.errUploadFailed}`, "error");
@@ -381,12 +467,48 @@ export function WorkspacePage() {
       }
       if (okCount > 0) {
         toast(t.toastUploadSummary(okCount, totalMS, dupCount), "success");
-      } else if (dupCount > 0) {
+        if (autoUpgradeNotes.length > 0) {
+          toast(autoUpgradeNotes[0], "info");
+        }
+      }
+      if (queuedCount > 0) {
+        toast(
+          locale === "zh"
+            ? `已接收 ${queuedCount} 份 PDF，正在后台解析...`
+            : `Queued ${queuedCount} PDF(s) for background parsing...`,
+          "info"
+        );
+      } else if (okCount === 0 && dupCount > 0) {
         toast(t.toastUploadDuplicates(dupCount), "info");
       }
       await Promise.all([loadDocsForKB(activeKbId), loadKBsAndConvs()]);
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleRetryDoc = async (doc: DocumentItem) => {
+    if (!activeKbId) return;
+    try {
+      const res = await api.reparseDoc(activeKbId, doc.id);
+      if (res.meta.queued) {
+        toast(
+          locale === "zh"
+            ? `《${doc.title}》已重新加入后台解析队列`
+            : `${doc.title} re-queued for parsing`,
+          "info"
+        );
+      } else {
+        toast(
+          locale === "zh"
+            ? `《${doc.title}》重新解析完成`
+            : `${doc.title} re-parsed`,
+          "success"
+        );
+      }
+      await Promise.all([loadDocsForKB(activeKbId), loadKBsAndConvs()]);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : t.errUploadFailed, "error");
     }
   };
 
@@ -1345,6 +1467,11 @@ export function WorkspacePage() {
       <SectionReaderDrawer
         target={readerTarget}
         onClose={() => setReaderTarget(null)}
+        onDocReparsed={() => {
+          if (activeKbId) {
+            void Promise.all([loadDocsForKB(activeKbId), loadKBsAndConvs()]);
+          }
+        }}
       />
 
       {activeKB && (
@@ -1359,6 +1486,7 @@ export function WorkspacePage() {
           onChangeScope={handleChangeScope}
           onUploadFiles={handleUploadFiles}
           onDeleteDoc={handleDeleteDoc}
+          onRetryDoc={handleRetryDoc}
           onPreviewSection={(docId, title, secNo) => {
             setSourcesOpen(false);
             handlePreviewDoc(docId, title, secNo);

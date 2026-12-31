@@ -4,11 +4,12 @@ import {
   Copy,
   Download,
   ListTree,
+  Loader2,
   Maximize2,
   Minimize2,
   MoreHorizontal,
   RefreshCw,
-  Sparkles,
+  RotateCcw,
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
@@ -31,6 +32,7 @@ export interface SectionReaderTarget {
 interface SectionReaderDrawerProps {
   target: SectionReaderTarget | null;
   onClose: () => void;
+  onDocReparsed?: () => void;
 }
 
 interface TocHeading {
@@ -66,7 +68,11 @@ function extractTocHeadings(md: string, prefix: string): TocHeading[] {
   return out;
 }
 
-export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProps) {
+export function SectionReaderDrawer({
+  target,
+  onClose,
+  onDocReparsed,
+}: SectionReaderDrawerProps) {
   const { locale, t } = useI18n();
   const { toast } = useToast();
   const [doc, setDoc] = useState<DocumentItem | null>(null);
@@ -107,6 +113,26 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
     setMoreMenuOpen(false);
     void loadDocument();
   }, [target, loadDocument]);
+
+  // If the currently viewed document is still parsing in background, silently refresh every 1.5s until done.
+  const isDocInFlight = doc?.parse_status === "pending" || doc?.parse_status === "parsing";
+  useEffect(() => {
+    if (!target || !isDocInFlight) return;
+    const timer = window.setInterval(() => {
+      void api
+        .getDoc(target.kbId, target.docId)
+        .then((latest) => {
+          setDoc(latest);
+          if (latest.parse_status === "ready" || latest.parse_status === "failed") {
+            onDocReparsed?.();
+          }
+        })
+        .catch(() => {
+          // ignore transient poll errors
+        });
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [target, isDocInFlight, onDocReparsed]);
 
   useEffect(() => {
     if (!target) return;
@@ -229,12 +255,40 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
     try {
       const res = await api.reparseDoc(target.kbId, target.docId);
       setDoc(res.data);
-      toast(
-        locale === "zh"
-          ? `重新解析完成：${res.data.section_count} 节 · ${res.data.char_count.toLocaleString()} 字（${res.meta.latency_ms}ms）`
-          : `Re-parsed: ${res.data.section_count} sections · ${res.data.char_count.toLocaleString()} chars (${res.meta.latency_ms}ms)`,
-        "success"
-      );
+      onDocReparsed?.();
+      if (res.meta.queued) {
+        toast(
+          locale === "zh"
+            ? "已重新加入后台解析队列，完成后自动刷新"
+            : "Re-queued for background parsing",
+          "info"
+        );
+        return;
+      }
+      const secCount = res.data.section_count || res.data.outline?.length || 0;
+      const charText = res.data.char_count.toLocaleString();
+      if (res.meta.engine_used === "vlm") {
+        toast(
+          locale === "zh"
+            ? `重新解析完成（已自动切换视觉模型兜底）：${secCount} 节 · ${charText} 字`
+            : `Re-parsed with vision fallback: ${secCount} sections · ${charText} chars`,
+          "success"
+        );
+      } else if (res.meta.engine_used === "mineru") {
+        toast(
+          locale === "zh"
+            ? `重新解析完成（已自动切换版面增强）：${secCount} 节 · ${charText} 字`
+            : `Re-parsed with enhanced engine: ${secCount} sections · ${charText} chars`,
+          "success"
+        );
+      } else {
+        toast(
+          locale === "zh"
+            ? `重新解析完成：${secCount} 节 · ${charText} 字（${res.meta.latency_ms}ms）`
+            : `Re-parsed: ${secCount} sections · ${charText} chars (${res.meta.latency_ms}ms)`,
+          "success"
+        );
+      }
     } catch (err) {
       toast(err instanceof Error ? err.message : t.loadDocFailed, "error");
     } finally {
@@ -335,8 +389,36 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
 
             <span className="mx-0.5 h-4 w-px bg-line/90 dark:bg-white/[0.08]" aria-hidden="true" />
 
-            {/* Borderless Ghost Icon Group: TOC, Fullscreen, More (...), Close */}
+            {/* Borderless Ghost Icon Group: Re-parse, TOC, Fullscreen, More (...), Close */}
             <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                disabled={loading || reparsing || isDocInFlight}
+                onClick={() => void handleReparse()}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] font-medium text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink disabled:opacity-45 dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
+                title={
+                  locale === "zh"
+                    ? "从原始文件重新解析当前文档与章节"
+                    : "Re-parse document from original file"
+                }
+                aria-label={locale === "zh" ? "重新解析" : "Re-parse"}
+              >
+                {reparsing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                ) : (
+                  <RotateCcw className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {reparsing
+                    ? locale === "zh"
+                      ? "解析中..."
+                      : "Parsing..."
+                    : locale === "zh"
+                      ? "重新解析"
+                      : "Re-parse"}
+                </span>
+              </button>
+
               {tocItems.length > 1 && (
                 <button
                   type="button"
@@ -382,28 +464,7 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
                 </button>
 
                 {moreMenuOpen && (
-                  <div className="animate-pop-in ceramic-card absolute right-0 top-full z-40 mt-1.5 w-48 rounded-xl p-1.5 text-[12.5px]">
-                    <button
-                      type="button"
-                      disabled={loading || reparsing}
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        void handleReparse();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[#475569] transition hover:bg-ink/[0.045] hover:text-ink disabled:opacity-40 dark:text-ink-secondary dark:hover:bg-white/[0.06] dark:hover:text-ink"
-                    >
-                      <Sparkles className={`h-3.5 w-3.5 text-accent ${reparsing ? "animate-pulse" : ""}`} />
-                      <span>
-                        {reparsing
-                          ? locale === "zh"
-                            ? "重新解析中..."
-                            : "Re-parsing..."
-                          : locale === "zh"
-                            ? "按当前引擎重新解析"
-                            : "Re-parse from source"}
-                      </span>
-                    </button>
-
+                  <div className="animate-pop-in ceramic-card absolute right-0 top-full z-40 mt-1.5 w-44 rounded-xl p-1.5 text-[12.5px]">
                     <button
                       type="button"
                       disabled={loading}
@@ -501,6 +562,31 @@ export function SectionReaderDrawer({ target, onClose }: SectionReaderDrawerProp
               <div className="mx-auto max-w-[780px] px-7 py-10 md:px-12">
                 <div className="rounded-xl border border-conflict-border bg-conflict-soft p-4 text-xs text-conflict">
                   {error}
+                </div>
+              </div>
+            ) : isDocInFlight ? (
+              <div className="flex flex-col items-center justify-center gap-3 py-24 text-center">
+                <Loader2 className="h-5 w-5 animate-spin text-accent" />
+                <div className="text-xs font-medium text-ink">
+                  {doc?.parse_progress ||
+                    (locale === "zh" ? "正在后台解析文档..." : "Parsing document in background...")}
+                </div>
+              </div>
+            ) : doc?.parse_status === "failed" ? (
+              <div className="mx-auto max-w-[780px] px-7 py-10 md:px-12">
+                <div className="flex items-start justify-between gap-3 rounded-xl border border-conflict-border bg-conflict-soft p-4 text-xs text-conflict">
+                  <div className="leading-relaxed">
+                    {doc.parse_error || (locale === "zh" ? "文档解析失败" : "Document parse failed")}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={reparsing}
+                    onClick={() => void handleReparse()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-conflict-border bg-surface px-2.5 py-1 text-[11.5px] font-medium text-conflict hover:bg-conflict-soft disabled:opacity-40"
+                  >
+                    <RotateCcw className={`h-3 w-3 ${reparsing ? "animate-spin" : ""}`} />
+                    <span>{locale === "zh" ? "重试" : "Retry"}</span>
+                  </button>
                 </div>
               </div>
             ) : !fullMD ? (

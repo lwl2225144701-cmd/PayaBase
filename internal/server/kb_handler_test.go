@@ -45,6 +45,7 @@ func setupTestServer(t *testing.T, accessToken string) (*httptest.Server, string
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv := New(cfg, store, logger)
+	t.Cleanup(srv.Close)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts, filesDir
@@ -299,5 +300,53 @@ func TestDocxAssetServeAndCleanup(t *testing.T) {
 	resp.Body.Close()
 	if _, err := os.Stat(filepath.Join(filesDir, kbID, docID+"_assets")); !os.IsNotExist(err) {
 		t.Errorf("expected _assets dir removed on doc delete")
+	}
+}
+
+func TestAdaptivePDFSettingsAndVisionDiscovery(t *testing.T) {
+	// 1. Vision model heuristic accuracy (never misclassifies text-only models).
+	if !isLikelyVisionModel("gpt-4o-mini") || !isLikelyVisionModel("Qwen/Qwen2.5-VL-72B-Instruct") || !isLikelyVisionModel("gemini-2.5-flash") || !isLikelyVisionModel("qwen2.5vl:7b") || !isLikelyVisionModel("deepseek-v4.1-flash") {
+		t.Fatalf("expected known vision models to be detected")
+	}
+	if isLikelyVisionModel("deepseek-chat") || isLikelyVisionModel("deepseek-reasoner") || isLikelyVisionModel("qwen2.5:7b") || isLikelyVisionModel("text-embedding-3-large") {
+		t.Fatalf("text-only models must not be classified as vision models")
+	}
+
+	// 2. Default PDF settings start in adaptive "auto" mode and auto-discover a newly saved vision model.
+	ts, _ := setupTestServer(t, "")
+	client := ts.Client()
+
+	resp, err := client.Get(ts.URL + "/api/settings/pdf-parser")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET pdf-parser settings failed: err=%v", err)
+	}
+	var before struct {
+		Data PDFParserConfigView `json:"data"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&before)
+	resp.Body.Close()
+	if before.Data.Mode != "auto" || before.Data.FallbackEngine != "auto" {
+		t.Fatalf("expected default mode=auto fallback=auto, got %+v", before.Data)
+	}
+
+	// Add a default model -> silent auto strategy should automatically associate it for scanned PDF fallback.
+	modelBody := bytes.NewBufferString(`{"label":"OpenGo","provider":"openai_compatible","base_url":"https://api.openai.com/v1","api_key":"sk-test","model_name":"deepseek-v4.1-flash","is_default":true}`)
+	resp, err = client.Post(ts.URL+"/api/models", "application/json", modelBody)
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create default model failed: status=%v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	resp, err = client.Get(ts.URL + "/api/settings/pdf-parser")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET pdf-parser settings after model save failed: err=%v", err)
+	}
+	var after struct {
+		Data PDFParserConfigView `json:"data"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&after)
+	resp.Body.Close()
+	if after.Data.PDFRenderer != "none" && (!after.Data.AutoFallbackReady || !strings.Contains(after.Data.AutoFallbackSummary, "deepseek-v4.1-flash")) {
+		t.Fatalf("expected adaptive settings to auto-discover default model deepseek-v4.1-flash, got %+v", after.Data)
 	}
 }

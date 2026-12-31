@@ -268,7 +268,6 @@ export const MESSAGES = {
 
     // Settings Modal
     settingsTitle: "模型与连接设置",
-    settingsDesc: "API Key 使用 AES-256-GCM 加密保存在本地 SQLite，同时自动发现本机 Ollama",
     addModel: "添加模型",
     editModelTitle: "编辑模型配置",
     createModelTitle: "新增模型配置",
@@ -603,7 +602,6 @@ export const MESSAGES = {
     emptyDocContent: "Document is empty",
 
     settingsTitle: "Models & Connections",
-    settingsDesc: "API keys are encrypted with AES-256-GCM in local SQLite; local Ollama is auto-discovered",
     addModel: "Add Model",
     editModelTitle: "Edit Model",
     createModelTitle: "Add Model",

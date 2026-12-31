@@ -23,21 +23,25 @@ type ExtractedAsset struct {
 	Data     []byte
 }
 
-// ParseOptions configures optional parsing behaviors such as asset URL prefixing and PDF parser mode.
+// ParseOptions configures optional parsing behaviors such as asset URL prefixing,
+// PDF parser routing, and incremental progress callbacks.
 type ParseOptions struct {
 	Context        context.Context
 	AssetURLPrefix string
 	PDFParser      PDFParserConfig
+	OnProgress     func(done, total int, stage string)
 }
 
 // ParsedDocument holds the normalized Markdown text, outline, natural sections, and extracted assets.
 type ParsedDocument struct {
-	FileType  string
-	ContentMD string
-	CharCount int
-	Outline   []db.OutlineItem
-	Sections  []db.DocSection
-	Assets    []ExtractedAsset
+	FileType   string
+	ContentMD  string
+	CharCount  int
+	Outline    []db.OutlineItem
+	Sections   []db.DocSection
+	Assets     []ExtractedAsset
+	EngineUsed string
+	AutoNote   string
 }
 
 // SupportedExt validates and normalizes a file extension (without leading dot).
@@ -71,6 +75,8 @@ func ParseWithOptions(filename string, data []byte, opts ParseOptions) (*ParsedD
 
 	var mdText string
 	var assets []ExtractedAsset
+	var engineUsed string
+	var autoNote string
 	var err error
 
 	switch ext {
@@ -84,7 +90,7 @@ func ParseWithOptions(filename string, data []byte, opts ParseOptions) (*ParsedD
 			return nil, err
 		}
 	case "pdf":
-		mdText, assets, err = extractPDFEnhanced(opts.Context, filename, data, opts.PDFParser, opts.AssetURLPrefix)
+		mdText, assets, engineUsed, autoNote, err = extractPDFEnhanced(opts.Context, filename, data, opts.PDFParser, opts.AssetURLPrefix, opts.OnProgress)
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +99,7 @@ func ParseWithOptions(filename string, data []byte, opts ParseOptions) (*ParsedD
 	mdText = strings.TrimSpace(mdText)
 	if mdText == "" {
 		if ext == "pdf" {
-			return nil, fmt.Errorf("%w（可能是纯扫描图片 PDF，当前轻量版暂不支持 OCR）", ErrEmptyContent)
+			return nil, fmt.Errorf("%w（可能是纯扫描图片 PDF，请先在「模型与连接设置」配置支持识图的默认模型后重试）", ErrEmptyContent)
 		}
 		return nil, ErrEmptyContent
 	}
@@ -116,12 +122,14 @@ func ParseWithOptions(filename string, data []byte, opts ParseOptions) (*ParsedD
 	}
 
 	return &ParsedDocument{
-		FileType:  ext,
-		ContentMD: mdText,
-		CharCount: utf8.RuneCountInString(mdText),
-		Outline:   outline,
-		Sections:  sections,
-		Assets:    assets,
+		FileType:   ext,
+		ContentMD:  mdText,
+		CharCount:  utf8.RuneCountInString(mdText),
+		Outline:    outline,
+		Sections:   sections,
+		Assets:     assets,
+		EngineUsed: engineUsed,
+		AutoNote:   autoNote,
 	}, nil
 }
 

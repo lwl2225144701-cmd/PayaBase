@@ -42,6 +42,7 @@ func run(logger *slog.Logger) error {
 	}()
 
 	srv := server.New(cfg, store, logger)
+	defer srv.Close()
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           srv.Handler(),

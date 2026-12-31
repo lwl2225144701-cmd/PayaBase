@@ -144,12 +144,14 @@ func (s *Store) FindDocumentByHash(ctx context.Context, kbID, contentHash string
 	var outlineJSON string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, kb_id, title, file_type, file_size, file_path, content_hash,
-		       outline_json, char_count, section_count, created_at
+		       outline_json, char_count, section_count,
+		       parse_status, parse_progress, parse_error, parse_engine, created_at
 		FROM documents
 		WHERE kb_id = ? AND content_hash = ?
 	`, kbID, contentHash).Scan(
 		&d.ID, &d.KBID, &d.Title, &d.FileType, &d.FileSize, &d.FilePath,
-		&d.ContentHash, &outlineJSON, &d.CharCount, &d.SectionCount, &d.CreatedAt,
+		&d.ContentHash, &outlineJSON, &d.CharCount, &d.SectionCount,
+		&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine, &d.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -164,6 +166,100 @@ func (s *Store) FindDocumentByHash(ctx context.Context, kbID, contentHash string
 	return &d, nil
 }
 
+// CreatePendingDocument inserts a placeholder document record in 'pending' status
+// for asynchronous background parsing (e.g. PDFs).
+func (s *Store) CreatePendingDocument(ctx context.Context, doc *Document) error {
+	now := time.Now().UTC()
+	doc.CreatedAt = now
+	doc.ContentMD = ""
+	doc.Outline = []OutlineItem{}
+	doc.CharCount = 0
+	doc.SectionCount = 0
+	doc.ParseStatus = ParseStatusPending
+	if strings.TrimSpace(doc.ParseProgress) == "" {
+		doc.ParseProgress = "排队中"
+	}
+	doc.ParseError = ""
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO documents (
+			id, kb_id, title, file_type, file_size, file_path,
+			content_hash, content_md, outline_json, char_count, section_count,
+			parse_status, parse_progress, parse_error, parse_engine, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, '', '[]', 0, 0, ?, ?, '', ?, ?)
+	`,
+		doc.ID, doc.KBID, doc.Title, doc.FileType, doc.FileSize, doc.FilePath,
+		doc.ContentHash, doc.ParseStatus, doc.ParseProgress, doc.ParseEngine, now,
+	)
+	if err != nil {
+		return fmt.Errorf("insert pending document: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE knowledge_bases SET updated_at = ? WHERE id = ?`, now, doc.KBID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UpdateDocumentParseState updates only the lightweight async parse state fields.
+func (s *Store) UpdateDocumentParseState(
+	ctx context.Context,
+	kbID, docID, status, progress, parseErr, engine string,
+) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE documents
+		SET parse_status = ?, parse_progress = ?, parse_error = ?, parse_engine = ?
+		WHERE id = ? AND kb_id = ?
+	`, status, progress, parseErr, engine, docID, kbID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ListIncompleteDocuments returns all documents still in pending/parsing state for startup recovery.
+func (s *Store) ListIncompleteDocuments(ctx context.Context) ([]Document, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, kb_id, title, file_type, file_size, file_path, content_hash,
+		       outline_json, char_count, section_count,
+		       parse_status, parse_progress, parse_error, parse_engine, created_at
+		FROM documents
+		WHERE parse_status IN ('pending', 'parsing')
+		ORDER BY created_at ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	docs := make([]Document, 0)
+	for rows.Next() {
+		var d Document
+		var outlineJSON string
+		if err := rows.Scan(
+			&d.ID, &d.KBID, &d.Title, &d.FileType, &d.FileSize, &d.FilePath,
+			&d.ContentHash, &outlineJSON, &d.CharCount, &d.SectionCount,
+			&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine, &d.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(outlineJSON), &d.Outline)
+		if d.Outline == nil {
+			d.Outline = []OutlineItem{}
+		}
+		docs = append(docs, d)
+	}
+	return docs, rows.Err()
+}
+
 // CreateDocumentWithSections atomically persists a document, its structural sections,
 // and its FTS5 full-text index entries.
 func (s *Store) CreateDocumentWithSections(
@@ -174,6 +270,9 @@ func (s *Store) CreateDocumentWithSections(
 	now := time.Now().UTC()
 	doc.CreatedAt = now
 	doc.SectionCount = len(sections)
+	if doc.ParseStatus == "" {
+		doc.ParseStatus = ParseStatusReady
+	}
 
 	outlineJSON, err := json.Marshal(doc.Outline)
 	if err != nil {
@@ -189,11 +288,13 @@ func (s *Store) CreateDocumentWithSections(
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO documents (
 			id, kb_id, title, file_type, file_size, file_path,
-			content_hash, content_md, outline_json, char_count, section_count, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			content_hash, content_md, outline_json, char_count, section_count,
+			parse_status, parse_progress, parse_error, parse_engine, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		doc.ID, doc.KBID, doc.Title, doc.FileType, doc.FileSize, doc.FilePath,
-		doc.ContentHash, doc.ContentMD, string(outlineJSON), doc.CharCount, doc.SectionCount, now,
+		doc.ContentHash, doc.ContentMD, string(outlineJSON), doc.CharCount, doc.SectionCount,
+		doc.ParseStatus, doc.ParseProgress, doc.ParseError, doc.ParseEngine, now,
 	)
 	if err != nil {
 		return fmt.Errorf("insert document: %w", err)
@@ -277,11 +378,16 @@ func (s *Store) UpdateDocumentContentAndSections(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	doc.ParseStatus = ParseStatusReady
+	doc.ParseProgress = ""
+	doc.ParseError = ""
+
 	res, err := tx.ExecContext(ctx, `
 		UPDATE documents
-		SET content_md = ?, outline_json = ?, char_count = ?, section_count = ?
+		SET content_md = ?, outline_json = ?, char_count = ?, section_count = ?,
+		    parse_status = 'ready', parse_progress = '', parse_error = '', parse_engine = ?
 		WHERE id = ? AND kb_id = ?
-	`, doc.ContentMD, string(outlineJSON), doc.CharCount, doc.SectionCount, doc.ID, doc.KBID)
+	`, doc.ContentMD, string(outlineJSON), doc.CharCount, doc.SectionCount, doc.ParseEngine, doc.ID, doc.KBID)
 	if err != nil {
 		return fmt.Errorf("update document: %w", err)
 	}
@@ -356,7 +462,8 @@ func (s *Store) ListDocuments(ctx context.Context, kbID, q string) ([]Document, 
 	var b strings.Builder
 	b.WriteString(`
 		SELECT id, kb_id, title, file_type, file_size, file_path, content_hash,
-		       outline_json, char_count, section_count, created_at
+		       outline_json, char_count, section_count,
+		       parse_status, parse_progress, parse_error, parse_engine, created_at
 		FROM documents
 		WHERE kb_id = ?
 	`)
@@ -379,7 +486,8 @@ func (s *Store) ListDocuments(ctx context.Context, kbID, q string) ([]Document, 
 		var outlineJSON string
 		if err := rows.Scan(
 			&d.ID, &d.KBID, &d.Title, &d.FileType, &d.FileSize, &d.FilePath,
-			&d.ContentHash, &outlineJSON, &d.CharCount, &d.SectionCount, &d.CreatedAt,
+			&d.ContentHash, &outlineJSON, &d.CharCount, &d.SectionCount,
+			&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine, &d.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -400,7 +508,8 @@ func (s *Store) GetDocument(ctx context.Context, kbID, docID string, withContent
 
 	query := `
 		SELECT id, kb_id, title, file_type, file_size, file_path, content_hash,
-		       content_md, outline_json, char_count, section_count, created_at
+		       content_md, outline_json, char_count, section_count,
+		       parse_status, parse_progress, parse_error, parse_engine, created_at
 		FROM documents
 		WHERE id = ?
 	`
@@ -412,7 +521,8 @@ func (s *Store) GetDocument(ctx context.Context, kbID, docID string, withContent
 
 	err := s.db.QueryRowContext(ctx, query, args...).Scan(
 		&d.ID, &d.KBID, &d.Title, &d.FileType, &d.FileSize, &d.FilePath,
-		&d.ContentHash, &contentMD, &outlineJSON, &d.CharCount, &d.SectionCount, &d.CreatedAt,
+		&d.ContentHash, &contentMD, &outlineJSON, &d.CharCount, &d.SectionCount,
+		&d.ParseStatus, &d.ParseProgress, &d.ParseError, &d.ParseEngine, &d.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
