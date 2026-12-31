@@ -16,8 +16,11 @@ import {
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { formatParseProgress } from "@/lib/parseProgress";
+import { buildReaderTocItems, inferPageNoAtLine, type TocHeading } from "@/lib/readerToc";
 import type { DocumentItem } from "@/types";
-import { MarkdownView, slugifyHeading } from "./MarkdownView";
+import { MarkdownView } from "./MarkdownView";
+import { ParseProgressPill } from "./ParseProgressPill";
+import { ReaderOutlineSidebar } from "./ReaderOutlineSidebar";
 import { useToast } from "./Toast";
 
 export interface SectionReaderTarget {
@@ -37,68 +40,7 @@ interface SectionReaderDrawerProps {
   onDocReparsed?: () => void;
 }
 
-interface TocHeading {
-  id: string;
-  level: number;
-  text: string;
-  fullText?: string;
-  line: number;
-}
-
 type ReaderViewMode = "raw" | "preview" | "split" | "source";
-
-const PAGE_HEADING_RE = /^##\s+第\s*(\d+)\s*页\s*$/;
-const PAGE_TITLE_ONLY_RE = /^第\s*\d+\s*页$/;
-const PAGE_PREFIX_RE = /^第\s*\d+\s*页\s*>\s*/;
-const PAGE_LABEL_RE = /第\s*(\d+)\s*页/;
-const CHUNK_SUFFIX_RE = /\s*\(\d+\/\d+\)$/;
-
-function inferPageNoAtLine(lines: string[], targetLine: number, fallbackHeading?: string): number {
-  if (lines.length > 0 && targetLine > 0) {
-    const startIdx = Math.min(lines.length - 1, Math.max(0, targetLine - 1));
-    for (let i = startIdx; i >= 0; i--) {
-      const m = PAGE_HEADING_RE.exec(lines[i].trim());
-      if (m) {
-        const n = Number.parseInt(m[1], 10);
-        if (Number.isFinite(n) && n >= 1) return n;
-      }
-    }
-  }
-  if (fallbackHeading) {
-    const m = PAGE_LABEL_RE.exec(fallbackHeading);
-    if (m) {
-      const n = Number.parseInt(m[1], 10);
-      if (Number.isFinite(n) && n >= 1) return n;
-    }
-  }
-  return 1;
-}
-
-function extractTocHeadings(md: string, prefix: string): TocHeading[] {
-  const lines = md.split("\n");
-  const out: TocHeading[] = [];
-  const seen = new Map<string, number>();
-  let inFence = false;
-
-  lines.forEach((raw, idx) => {
-    const trimmed = raw.trim();
-    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-      inFence = !inFence;
-      return;
-    }
-    if (inFence) return;
-    const m = /^(#{1,4})\s+(.+?)\s*#*$/.exec(trimmed);
-    if (!m) return;
-    const level = m[1].length;
-    const text = m[2].trim();
-    const base = slugifyHeading(text) || "section";
-    const count = seen.get(base) ?? 0;
-    seen.set(base, count + 1);
-    const id = count === 0 ? `${prefix}-${base}` : `${prefix}-${base}-${count}`;
-    out.push({ id, level, text, line: idx + 1 });
-  });
-  return out;
-}
 
 export function SectionReaderDrawer({
   target,
@@ -366,69 +308,9 @@ export function SectionReaderDrawer({
   }, [fullMD, allLines, highlightRange]);
 
   const headingPrefix = `doc-${target?.docId?.slice(0, 8) ?? "v"}`;
-  const tocItems = useMemo(() => {
-    if (!fullMD) return [];
-    const mdHeadings = isPlainText ? [] : extractTocHeadings(fullMD, headingPrefix);
-    const nonPageMdHeadings = mdHeadings.filter(
-      (h) => !PAGE_HEADING_RE.test(`## ${h.text}`) && !PAGE_TITLE_ONLY_RE.test(h.text)
-    );
-
-    // Prefer backend doc.outline so the TOC count & items stay consistent with stored sections
-    // (avoiding heading-only cover shells or synthetic page dividers).
-    if (doc?.outline && doc.outline.length > 0) {
-      const normalized = doc.outline
-        .map((item) => {
-          const cleaned = item.heading.trim().replace(PAGE_PREFIX_RE, "").trim();
-          const isPage = PAGE_TITLE_ONLY_RE.test(cleaned);
-          return { item, cleaned, isPage };
-        })
-        .filter((entry) => entry.cleaned !== "");
-
-      const hasSemantic = normalized.some((e) => !e.isPage && e.cleaned !== "正文");
-      const filtered = hasSemantic ? normalized.filter((e) => !e.isPage) : normalized;
-
-      const items = filtered.map(({ item, cleaned }) => {
-        const segments = cleaned.split(" > ").map((s) => s.trim()).filter(Boolean);
-        const displayText = segments.length > 0 ? segments[segments.length - 1] : cleaned;
-        const isContinuationChunk = /\(\d+\/\d+\)$/.test(displayText) && !/\(1\/\d+\)$/.test(displayText);
-        const matchKey = displayText.replace(CHUNK_SUFFIX_RE, "").trim();
-
-        // Bind to the exact rendered Markdown heading ID when available so clicking jumps cleanly.
-        const matchedHeading = isContinuationChunk
-          ? undefined
-          : mdHeadings.find(
-              (h) =>
-                h.line >= item.start_line &&
-                h.line <= item.end_line &&
-                h.text.trim() === matchKey
-            ) ??
-            nonPageMdHeadings.find((h) => h.line === item.start_line) ??
-            mdHeadings.find((h) => h.line === item.start_line) ??
-            nonPageMdHeadings.find((h) => h.text.trim() === matchKey);
-
-        return {
-          id: matchedHeading?.id ?? `${headingPrefix}-sec-${item.section_no}`,
-          level: Math.max(1, Math.min(4, item.level || matchedHeading?.level || 1)),
-          text: displayText,
-          fullText: cleaned,
-          line: matchedHeading?.line ?? item.start_line,
-        };
-      });
-
-      if (items.length > 1) return items;
-    }
-
-    // Fallback to extracted Markdown headings, filtering out "## 第 N 页" whenever semantic
-    // headings exist (only keeping page numbers for headingless / pure scanned docs).
-    if (nonPageMdHeadings.length > 0) {
-      return nonPageMdHeadings;
-    }
-    return mdHeadings;
-  }, [fullMD, headingPrefix, isPlainText, doc?.outline]);
-
-  const tocMinLevel = useMemo(
-    () => (tocItems.length > 0 ? Math.min(...tocItems.map((i) => i.level)) : 1),
-    [tocItems]
+  const tocItems = useMemo(
+    () => buildReaderTocItems(fullMD, headingPrefix, isPlainText, doc?.outline),
+    [fullMD, headingPrefix, isPlainText, doc?.outline]
   );
 
   useEffect(() => {
@@ -910,35 +792,10 @@ export function SectionReaderDrawer({
             {/* Borderless Ghost Icon Group */}
             <div className="flex items-center gap-0.5">
               {showProgressPill ? (
-                <div
-                  role="progressbar"
-                  aria-valuenow={reparseProgress.percent}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label={doc?.parse_progress || reparseProgress.shortLabel}
-                  title={doc?.parse_progress || reparseProgress.shortLabel}
-                  className="relative inline-flex h-7 shrink-0 items-center gap-1.5 overflow-hidden rounded-[8px] border border-[#DCE3EE] bg-[#F4F7FC] px-2.5 text-[11.5px] font-medium text-[#1E293B] select-none dark:border-white/[0.10] dark:bg-white/[0.06] dark:text-zinc-200"
-                >
-                  <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#284CB0] dark:text-[#60A5FA]" />
-                  <span className="max-w-[92px] truncate leading-none">
-                    {reparseProgress.stageLabel}
-                  </span>
-                  <span className="shrink-0 font-mono text-[11px] tabular-nums leading-none text-[#284CB0] dark:text-zinc-400">
-                    {reparseProgress.percent}%
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] bg-slate-200/80 dark:bg-white/[0.08]"
-                  >
-                    <span
-                      className={[
-                        "block h-full bg-[#284CB0] transition-[width] duration-300 ease-out dark:bg-[#60A5FA]",
-                        reparseProgress.indeterminate ? "animate-pulse" : "",
-                      ].join(" ")}
-                      style={{ width: `${reparseProgress.percent}%` }}
-                    />
-                  </span>
-                </div>
+                <ParseProgressPill
+                  progress={reparseProgress}
+                  rawProgressText={doc?.parse_progress}
+                />
               ) : (
                 <button
                   type="button"
@@ -1090,28 +947,12 @@ export function SectionReaderDrawer({
         {/* Main Reader Body */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {showTocButton && tocOpen && (
-            <nav
-              className="scrollbar-thin hidden w-60 shrink-0 overflow-y-auto border-r border-line/70 bg-[#F8FAFD]/70 px-3 py-5 dark:border-white/[0.08] dark:bg-[#18181B] sm:block"
-              aria-label={t.tocNavAria}
-            >
-              <div className="mb-2.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-                {t.tocHeader(tocItems.length)}
-              </div>
-              <div className="space-y-0.5">
-                {tocItems.map((item, idx) => (
-                  <button
-                    key={`${item.id}-${item.line}-${idx}`}
-                    type="button"
-                    onClick={() => jumpToHeading(item)}
-                    style={{ paddingLeft: `${Math.max(0, item.level - tocMinLevel) * 12 + 8}px` }}
-                    className="block w-full truncate rounded-lg py-1.5 pr-2 text-left text-[12.5px] text-ink-secondary transition hover:bg-ink/[0.045] hover:text-accent dark:hover:bg-white/[0.06] dark:hover:text-ink"
-                    title={item.fullText ?? item.text}
-                  >
-                    {item.text}
-                  </button>
-                ))}
-              </div>
-            </nav>
+            <ReaderOutlineSidebar
+              items={tocItems}
+              headerLabel={t.tocHeader(tocItems.length)}
+              ariaLabel={t.tocNavAria}
+              onSelect={jumpToHeading}
+            />
           )}
 
           {isPDF && viewMode === "raw" ? (

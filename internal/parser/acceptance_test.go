@@ -197,18 +197,19 @@ func TestAcceptanceParserDeepChecks(t *testing.T) {
 			t.Fatalf("read 04 pdf: %v", err)
 		}
 		var calls atomic.Int32
-		mockMinerU := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mockVLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
 			http.Error(w, "should not be called for clean digital PDF", http.StatusInternalServerError)
 		}))
-		defer mockMinerU.Close()
+		defer mockVLM.Close()
 
 		parsed, err := ParseWithOptions("04-西方历史与现代文明演进-电子版.pdf", raw, ParseOptions{
 			Context: context.Background(),
 			PDFParser: PDFParserConfig{
 				Mode:           PDFModeAuto,
-				FallbackEngine: PDFFallbackMinerU,
-				Endpoint:       mockMinerU.URL,
+				FallbackEngine: PDFFallbackVLM,
+				Endpoint:       mockVLM.URL,
+				ModelName:      "mock-vlm",
 			},
 		})
 		if err != nil {

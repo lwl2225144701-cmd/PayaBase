@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -296,53 +295,6 @@ func TestParseDocxSDTWrappedTable(t *testing.T) {
 	}
 }
 
-func TestParsePDFViaMinerUHTTPBridge(t *testing.T) {
-	pngBytes := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x01}
-	b64PNG := base64.StdEncoding.EncodeToString(pngBytes)
-
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-secret" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"results": map[string]any{
-				"paper": map[string]any{
-					"md_content": "# Stereo Matching\n\nFormula $C(p, d)$.\n\n![Architecture](images/fig1.png)\n",
-					"images": map[string]string{
-						"fig1.png": b64PNG,
-					},
-				},
-			},
-		})
-	}))
-	defer ts.Close()
-
-	pdfBytes := buildMinimalPDF("ignored by mineru mock")
-	doc, err := ParseWithOptions("paper.pdf", pdfBytes, ParseOptions{
-		Context:        context.Background(),
-		AssetURLPrefix: "/api/kbs/kb1/docs/doc1/assets",
-		PDFParser: PDFParserConfig{
-			Mode:     PDFModeMinerU,
-			Endpoint: ts.URL,
-			APIKey:   "test-secret",
-		},
-	})
-	if err != nil {
-		t.Fatalf("ParseWithOptions MinerU failed: %v", err)
-	}
-	if len(doc.Assets) != 1 || !bytes.Equal(doc.Assets[0].Data, pngBytes) {
-		t.Fatalf("expected 1 extracted PNG asset, got %+v", doc.Assets)
-	}
-	if !strings.Contains(doc.ContentMD, "![Architecture](/api/kbs/kb1/docs/doc1/assets/img_01.png)") {
-		t.Errorf("expected rewritten asset URL in markdown:\n%s", doc.ContentMD)
-	}
-	if !strings.Contains(doc.ContentMD, "Formula $C(p, d)$.") {
-		t.Errorf("expected formula preserved:\n%s", doc.ContentMD)
-	}
-}
-
 func TestParseDocxStylesXMLRevisionsAndTextboxIsolation(t *testing.T) {
 	stylesXML := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -572,52 +524,56 @@ func TestPDFPageHeadingsStillAllowHeuristicSubheadingsAndLongTableHeaderPreserve
 }
 
 func TestAdaptivePDFQualityAndAutoRouting(t *testing.T) {
-	// 1. Clean digital PDF stays on builtin Go (0 external calls).
-	cleanCalls := 0
-	mockService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cleanCalls++
+	// 1. Clean digital PDF stays on builtin Go (0 external VLM calls).
+	vlmCalls := 0
+	mockVLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		vlmCalls++
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"markdown": "# Enhanced Output\n\nRecovered text from MinerU.",
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": "# Enhanced Output\n\nRecovered text from VLM."}},
+			},
 		})
 	}))
-	defer mockService.Close()
+	defer mockVLM.Close()
 
 	cleanPDF := buildMinimalPDF("PayaBase clean digital PDF with normal English text and spaces.")
 	parsed, err := ParseWithOptions("clean.pdf", cleanPDF, ParseOptions{
 		PDFParser: PDFParserConfig{
 			Mode:           PDFModeAuto,
-			FallbackEngine: PDFFallbackMinerU,
-			Endpoint:       mockService.URL,
+			FallbackEngine: PDFFallbackVLM,
+			Endpoint:       mockVLM.URL,
+			ModelName:      "mock-vl",
 		},
 	})
 	if err != nil {
 		t.Fatalf("clean auto parse failed: %v", err)
 	}
-	if cleanCalls != 0 {
-		t.Errorf("expected 0 external calls for clean digital PDF, got %d", cleanCalls)
+	if vlmCalls != 0 {
+		t.Errorf("expected 0 external calls for clean digital PDF, got %d", vlmCalls)
 	}
 	if parsed.EngineUsed != PDFModeBuiltin {
 		t.Errorf("expected EngineUsed=builtin, got %q", parsed.EngineUsed)
 	}
 
-	// 2. Scanned (empty text layer) PDF automatically escalates to MinerU without manual switching.
+	// 2. Scanned (empty text layer) PDF automatically escalates to VLM without manual switching.
 	scannedPDF := buildMinimalPDF("")
 	parsedScan, err := ParseWithOptions("scan.pdf", scannedPDF, ParseOptions{
 		PDFParser: PDFParserConfig{
 			Mode:           PDFModeAuto,
-			FallbackEngine: PDFFallbackMinerU,
-			Endpoint:       mockService.URL,
+			FallbackEngine: PDFFallbackVLM,
+			Endpoint:       mockVLM.URL,
+			ModelName:      "mock-vl",
 		},
 	})
 	if err != nil {
 		t.Fatalf("scanned auto parse failed: %v", err)
 	}
-	if cleanCalls != 1 {
-		t.Errorf("expected 1 auto-escalated external call for scanned PDF, got %d", cleanCalls)
+	if vlmCalls != 1 {
+		t.Errorf("expected 1 auto-escalated VLM call for scanned PDF, got %d", vlmCalls)
 	}
-	if parsedScan.EngineUsed != PDFModeMinerU || !strings.Contains(parsedScan.ContentMD, "Recovered text from MinerU") {
-		t.Errorf("expected auto-upgrade to mineru, got engine=%q md=%q", parsedScan.EngineUsed, parsedScan.ContentMD)
+	if parsedScan.EngineUsed != PDFModeVLM || !strings.Contains(parsedScan.ContentMD, "Recovered text from VLM") {
+		t.Errorf("expected auto-upgrade to vlm, got engine=%q md=%q", parsedScan.EngineUsed, parsedScan.ContentMD)
 	}
 
 	// 3. Quality assessor detects garbled math/formula glyphs and glued English words.
@@ -639,7 +595,7 @@ func TestAdaptivePDFQualityAndAutoRouting(t *testing.T) {
 		t.Errorf("expected NeedsUpgrade=true for severely glued academic PDF text, got %+v", gluedReport)
 	}
 
-	// 4. Graceful degradation: if fallback errors on a degraded-but-readable PDF, keep builtin text.
+	// 4. Graceful degradation: if fallback VLM errors on a degraded-but-readable PDF, keep builtin text.
 	failingService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 	}))
@@ -649,8 +605,9 @@ func TestAdaptivePDFQualityAndAutoRouting(t *testing.T) {
 	degraded, err := ParseWithOptions("glued.pdf", gluedPDF, ParseOptions{
 		PDFParser: PDFParserConfig{
 			Mode:           PDFModeAuto,
-			FallbackEngine: PDFFallbackMinerU,
+			FallbackEngine: PDFFallbackVLM,
 			Endpoint:       failingService.URL,
+			ModelName:      "mock-vl",
 		},
 	})
 	if err != nil {

@@ -124,11 +124,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/kbs/{kb_id}/deliverables/{kind}/generate", s.handleGenerateDeliverable)
 	s.mux.HandleFunc("DELETE /api/kbs/{kb_id}/deliverables/{kind}", s.handleDeleteDeliverable)
 
-	// Settings (Pluggable PDF Parser: builtin / MinerU-Docling HTTP / VLM)
-	s.mux.HandleFunc("GET /api/settings/pdf-parser", s.handleGetPDFParserSettings)
-	s.mux.HandleFunc("PUT /api/settings/pdf-parser", s.handleUpdatePDFParserSettings)
-	s.mux.HandleFunc("POST /api/settings/pdf-parser/test", s.handleTestPDFParserSettings)
-
 	// Models (Saved custom models + Ollama auto-discovery)
 	s.mux.HandleFunc("GET /api/models", s.handleListModels)
 	s.mux.HandleFunc("POST /api/models", s.handleCreateModel)

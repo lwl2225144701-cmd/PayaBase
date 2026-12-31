@@ -104,11 +104,111 @@ func extractPDFiumVectorFigures(
 	if pageW <= 0 || pageH <= 0 {
 		return nil
 	}
-	pageArea := pageW * pageH
 
-	var rawBoxes []pdfVectorBox
-	var hLines []pdfRect
-	for idx := 0; idx < cntResp.Count; idx++ {
+	// 1. Collect candidate vector paths and horizontal divider/border lines.
+	rawBoxes, hLines := collectPDFiumVectorPaths(inst, pageRef, cntResp.Count, pageW*pageH, existingImages)
+	if len(rawBoxes) < vectorMinRichClusterCount {
+		return nil
+	}
+
+	// 2. Cluster vector paths, filter diagrams/charts, and absorb nearby outer labels/axis ticks.
+	bodyFS := computeBodyFontSizeFromLines(pageLines)
+	tableRects := detectPDFTableRects(pageLines, bodyFS)
+	clusters := clusterVectorBoxes(rawBoxes, vectorClusterGapPt)
+	candidates := filterVectorFigureClusters(clusters, existingImages, tableRects, pageW, pageH)
+	if len(candidates) == 0 {
+		return nil
+	}
+	origCandidates := make([]pdfVectorCluster, len(candidates))
+	copy(origCandidates, candidates)
+	for i := range candidates {
+		candidates[i] = expandVectorClusterWithOuterLabels(candidates[i], pageLines, tableRects, bodyFS, pageW, pageH)
+	}
+
+	// 3. Render the page once at 150 DPI.
+	rendered, err := inst.RenderPageInDPI(&requests.RenderPageInDPI{
+		Page: requests.Page{ByReference: &pageRef},
+		DPI:  vectorRenderDPI,
+	})
+	if err != nil {
+		return nil
+	}
+	defer rendered.Cleanup()
+
+	pageImg := ensureOpaqueWhiteImage(rendered.Result.RenderedImage, rendered.Result.HasTransparency)
+	if pageImg == nil {
+		return nil
+	}
+
+	bounds := pageImg.Bounds()
+	imgW, imgH := float64(bounds.Dx()), float64(bounds.Dy())
+	if imgW <= 0 || imgH <= 0 {
+		return nil
+	}
+	scaleX := imgW / pageW
+	scaleY := imgH / pageH
+
+	// 4. Clamp each crop box against adjacent borders/text and crop into PNG assets.
+	out := make([]pdfPageImage, 0, len(candidates))
+	for i, cl := range candidates {
+		cropLeft, cropBottom, cropRight, cropTop := clampVectorCropBox(
+			cl, origCandidates[i], pageLines, tableRects, hLines, vectorCropPadPt, pageW, pageH,
+		)
+		// Convert PDF coordinates (bottom-left origin, Y upwards) to image pixel coordinates
+		// (top-left origin, Y downwards).
+		x0 := clampInt(int(math.Floor(cropLeft*scaleX)), 0, bounds.Dx())
+		x1 := clampInt(int(math.Ceil(cropRight*scaleX)), 0, bounds.Dx())
+		y0 := clampInt(int(math.Floor((pageH-cropTop)*scaleY)), 0, bounds.Dy())
+		y1 := clampInt(int(math.Ceil((pageH-cropBottom)*scaleY)), 0, bounds.Dy())
+
+		cropW, cropH := x1-x0, y1-y0
+		if cropW < pdfMinImagePx || cropH < pdfMinImagePx {
+			continue
+		}
+
+		crop := image.NewRGBA(image.Rect(0, 0, cropW, cropH))
+		srcPt := image.Pt(bounds.Min.X+x0, bounds.Min.Y+y0)
+		draw.Draw(crop, crop.Bounds(), pageImg, srcPt, draw.Src)
+
+		var pngBuf bytes.Buffer
+		if err := png.Encode(&pngBuf, crop); err != nil || pngBuf.Len() == 0 {
+			continue
+		}
+		pngBytes := pngBuf.Bytes()
+		out = append(out, pdfPageImage{
+			PageNo:         pageNo,
+			Data:           pngBytes,
+			Left:           cl.Left,
+			Bottom:         cl.Bottom,
+			Right:          cl.Right,
+			Top:            cl.Top,
+			Y:              (cl.Bottom + cl.Top) / 2.0,
+			WidthPt:        cl.Right - cl.Left,
+			HeightPt:       cl.Top - cl.Bottom,
+			Hash:           sha256.Sum256(pngBytes),
+			IsVectorFigure: true,
+		})
+	}
+
+	sort.SliceStable(out, func(i, j int) bool {
+		if math.Abs(out[i].Y-out[j].Y) > 4.0 {
+			return out[i].Y > out[j].Y
+		}
+		return out[i].Left < out[j].Left
+	})
+	return out
+}
+
+// collectPDFiumVectorPaths scans all FPDF_PAGEOBJ_PATH objects on a page, returning both
+// candidate diagram path boxes and horizontal divider/table border lines (w >= 40pt, h <= 3pt).
+func collectPDFiumVectorPaths(
+	inst pdfium.Pdfium,
+	pageRef references.FPDF_PAGE,
+	objCount int,
+	pageArea float64,
+	existingImages []pdfPageImage,
+) (rawBoxes []pdfVectorBox, hLines []pdfRect) {
+	for idx := 0; idx < objCount; idx++ {
 		objResp, err := inst.FPDFPage_GetObject(&requests.FPDFPage_GetObject{
 			Page:  requests.Page{ByReference: &pageRef},
 			Index: idx,
@@ -162,95 +262,7 @@ func extractPDFiumVectorFigures(
 		inspectPDFiumPathStyle(inst, objResp.PageObject, &box)
 		rawBoxes = append(rawBoxes, box)
 	}
-
-	if len(rawBoxes) < vectorMinRichClusterCount {
-		return nil
-	}
-
-	bodyFS := computeBodyFontSizeFromLines(pageLines)
-	tableRects := detectPDFTableRects(pageLines, bodyFS)
-	clusters := clusterVectorBoxes(rawBoxes, vectorClusterGapPt)
-	candidates := filterVectorFigureClusters(clusters, existingImages, tableRects, pageW, pageH)
-	if len(candidates) == 0 {
-		return nil
-	}
-	origCandidates := make([]pdfVectorCluster, len(candidates))
-	copy(origCandidates, candidates)
-	for i := range candidates {
-		candidates[i] = expandVectorClusterWithOuterLabels(candidates[i], pageLines, tableRects, bodyFS, pageW, pageH)
-	}
-
-	// Render the page once at 150 DPI and crop each candidate figure region.
-	rendered, err := inst.RenderPageInDPI(&requests.RenderPageInDPI{
-		Page: requests.Page{ByReference: &pageRef},
-		DPI:  vectorRenderDPI,
-	})
-	if err != nil {
-		return nil
-	}
-	defer rendered.Cleanup()
-
-	pageImg := ensureOpaqueWhiteImage(rendered.Result.RenderedImage, rendered.Result.HasTransparency)
-	if pageImg == nil {
-		return nil
-	}
-
-	bounds := pageImg.Bounds()
-	imgW, imgH := float64(bounds.Dx()), float64(bounds.Dy())
-	if imgW <= 0 || imgH <= 0 {
-		return nil
-	}
-	scaleX := imgW / pageW
-	scaleY := imgH / pageH
-
-	out := make([]pdfPageImage, 0, len(candidates))
-	for i, cl := range candidates {
-		cropLeft, cropBottom, cropRight, cropTop := clampVectorCropBox(
-			cl, origCandidates[i], pageLines, tableRects, hLines, vectorCropPadPt, pageW, pageH,
-		)
-		// Convert PDF coordinates (bottom-left origin, Y upwards) to image pixel coordinates
-		// (top-left origin, Y downwards).
-		x0 := clampInt(int(math.Floor(cropLeft*scaleX)), 0, bounds.Dx())
-		x1 := clampInt(int(math.Ceil(cropRight*scaleX)), 0, bounds.Dx())
-		y0 := clampInt(int(math.Floor((pageH-cropTop)*scaleY)), 0, bounds.Dy())
-		y1 := clampInt(int(math.Ceil((pageH-cropBottom)*scaleY)), 0, bounds.Dy())
-
-		cropW, cropH := x1-x0, y1-y0
-		if cropW < pdfMinImagePx || cropH < pdfMinImagePx {
-			continue
-		}
-
-		crop := image.NewRGBA(image.Rect(0, 0, cropW, cropH))
-		srcPt := image.Pt(bounds.Min.X+x0, bounds.Min.Y+y0)
-		draw.Draw(crop, crop.Bounds(), pageImg, srcPt, draw.Src)
-
-		var pngBuf bytes.Buffer
-		if err := png.Encode(&pngBuf, crop); err != nil || pngBuf.Len() == 0 {
-			continue
-		}
-		pngBytes := pngBuf.Bytes()
-		out = append(out, pdfPageImage{
-			PageNo:         pageNo,
-			Data:           pngBytes,
-			Left:           cl.Left,
-			Bottom:         cl.Bottom,
-			Right:          cl.Right,
-			Top:            cl.Top,
-			Y:              (cl.Bottom + cl.Top) / 2.0,
-			WidthPt:        cl.Right - cl.Left,
-			HeightPt:       cl.Top - cl.Bottom,
-			Hash:           sha256.Sum256(pngBytes),
-			IsVectorFigure: true,
-		})
-	}
-
-	sort.SliceStable(out, func(i, j int) bool {
-		if math.Abs(out[i].Y-out[j].Y) > 4.0 {
-			return out[i].Y > out[j].Y
-		}
-		return out[i].Left < out[j].Left
-	})
-	return out
+	return rawBoxes, hLines
 }
 
 func inspectPDFiumPathStyle(inst pdfium.Pdfium, pathObj references.FPDF_PAGEOBJECT, box *pdfVectorBox) {

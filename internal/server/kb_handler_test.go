@@ -3,6 +3,7 @@ package server
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -304,7 +305,7 @@ func TestDocxAssetServeAndCleanup(t *testing.T) {
 	}
 }
 
-func TestAdaptivePDFSettingsAndVisionDiscovery(t *testing.T) {
+func TestVisionModelDiscoveryAndEffectivePDFConfig(t *testing.T) {
 	// 1. Vision model heuristic accuracy (never misclassifies text-only models).
 	if !isLikelyVisionModel("gpt-4o-mini") || !isLikelyVisionModel("Qwen/Qwen2.5-VL-72B-Instruct") || !isLikelyVisionModel("gemini-2.5-flash") || !isLikelyVisionModel("qwen2.5vl:7b") || !isLikelyVisionModel("deepseek-v4.1-flash") {
 		t.Fatalf("expected known vision models to be detected")
@@ -313,42 +314,38 @@ func TestAdaptivePDFSettingsAndVisionDiscovery(t *testing.T) {
 		t.Fatalf("text-only models must not be classified as vision models")
 	}
 
-	// 2. Default PDF settings start in adaptive "auto" mode and auto-discover a newly saved vision model.
-	ts, _ := setupTestServer(t, "")
-	client := ts.Client()
+	// 2. Adaptive resolver automatically associates a newly saved default model for VLM fallback & diagram captioning.
+	tmpDir := t.TempDir()
+	store, err := db.Open(filepath.Join(tmpDir, "vision.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
 
-	resp, err := client.Get(ts.URL + "/api/settings/pdf-parser")
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET pdf-parser settings failed: err=%v", err)
+	cfg := &config.Config{
+		Addr:          "127.0.0.1:0",
+		DataDir:       tmpDir,
+		DBPath:        filepath.Join(tmpDir, "vision.db"),
+		FilesDir:      filepath.Join(tmpDir, "files"),
+		SecretKey:     bytes.Repeat([]byte{9}, 32),
+		CORSOrigins:   []string{"http://localhost:5173"},
+		MaxUploadSize: 32 << 20,
 	}
-	var before struct {
-		Data PDFParserConfigView `json:"data"`
-	}
-	_ = json.NewDecoder(resp.Body).Decode(&before)
-	resp.Body.Close()
-	if before.Data.Mode != "auto" || before.Data.FallbackEngine != "auto" {
-		t.Fatalf("expected default mode=auto fallback=auto, got %+v", before.Data)
-	}
+	srv := New(cfg, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	t.Cleanup(srv.Close)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
 
-	// Add a default model -> silent auto strategy should automatically associate it for scanned PDF fallback.
 	modelBody := bytes.NewBufferString(`{"label":"OpenGo","provider":"openai_compatible","base_url":"https://api.openai.com/v1","api_key":"sk-test","model_name":"deepseek-v4.1-flash","is_default":true}`)
-	resp, err = client.Post(ts.URL+"/api/models", "application/json", modelBody)
+	resp, err := ts.Client().Post(ts.URL+"/api/models", "application/json", modelBody)
 	if err != nil || resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create default model failed: status=%v err=%v", resp.StatusCode, err)
 	}
 	resp.Body.Close()
 
-	resp, err = client.Get(ts.URL + "/api/settings/pdf-parser")
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET pdf-parser settings after model save failed: err=%v", err)
-	}
-	var after struct {
-		Data PDFParserConfigView `json:"data"`
-	}
-	_ = json.NewDecoder(resp.Body).Decode(&after)
-	resp.Body.Close()
-	if after.Data.PDFRenderer != "none" && (!after.Data.AutoFallbackReady || !strings.Contains(after.Data.AutoFallbackSummary, "deepseek-v4.1-flash")) {
-		t.Fatalf("expected adaptive settings to auto-discover default model deepseek-v4.1-flash, got %+v", after.Data)
+	resolved, summary, ready := srv.resolveEffectivePDFParserConfig(context.Background())
+	if !ready || resolved.ModelName != "deepseek-v4.1-flash" || resolved.VisionModel != "deepseek-v4.1-flash" || !strings.Contains(summary, "deepseek-v4.1-flash") {
+		t.Fatalf("expected resolver to auto-discover default model deepseek-v4.1-flash, got ready=%v cfg=%+v summary=%q", ready, resolved, summary)
 	}
 }
 
