@@ -18,6 +18,7 @@
 | [docs/m1-trace.md](docs/m1-trace.md) | M1 调用追踪的功能范围和验收标准 |
 | [docs/m2-evaluation.md](docs/m2-evaluation.md) | M2 题库、双层评测与双模型对比 |
 | [docs/m3-feedback.md](docs/m3-feedback.md) | M3 错题反哺与稳定性测试 |
+| [docs/eval-optimization-plan.md](docs/eval-optimization-plan.md) | `/eval` 评测平台演进与优化指导方案（Phase 1–4 实施依据） |
 | [docs/test-plan.md](docs/test-plan.md) | 评测模块自己的测试与验收清单 |
 
 ## 规划输入

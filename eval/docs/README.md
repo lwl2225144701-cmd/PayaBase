@@ -9,6 +9,7 @@
 3. [test-plan.md](test-plan.md)：每个阶段怎么测
 4. [m2-evaluation.md](m2-evaluation.md)：M1 数据底座完成后再做
 5. [m3-feedback.md](m3-feedback.md)：依赖 M2 题库和评测结果
+6. [eval-optimization-plan.md](eval-optimization-plan.md)：评测平台演进与优化指导方案（标准答案契约、AI 起草 + 导入、两级判分、异步跑批、双模型 PK 与 M3 闭环）
 
 ## 阶段状态
 
